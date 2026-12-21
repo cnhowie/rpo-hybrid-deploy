@@ -151,6 +151,7 @@ class InferenceNode : public rclcpp::Node {
     std::vector<float> active_kp_, active_kd_, transition_start_kp_, transition_start_kd_;
     std::array<double, 6> active_clip_cmd_;
     std::array<float, 3> cmd_vel_{};
+    int stand_stable_ticks_ = 0;
     RobotInterface::JointState joints_;
     RobotInterface::ImuState imu_;
     Eigen::Vector3f gravity_b_;
@@ -181,7 +182,7 @@ class InferenceNode : public rclcpp::Node {
         std::lock_guard<std::mutex> lock(pending_switch_mutex_);
         pending_switch_ = request;
     }
-    void process_switch();
+    bool process_switch();
 
     struct PlaybackInputs {
         std::optional<MotionLoader::Format> motion;

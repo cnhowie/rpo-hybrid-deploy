@@ -1,0 +1,7 @@
+policies:
+- ref: rpo_amp_v6_safe.yaml
+  name: amp
+- ref: rpo_supermimic_v6_safe.yaml
+  name: supermimic
+initial: amp
+transition_duration: 0.25

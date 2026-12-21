@@ -189,6 +189,26 @@ void RobotInterface::sample_imu(ImuState& out) {
     std::unique_lock<std::mutex> lock(imu_mutex_);
     const auto raw_quat = imu_->get_quat();          // w, x, y, z
     const auto raw_ang_vel = imu_->get_ang_vel();  // in IMU frame
+    if (raw_quat.size() != 4 || raw_ang_vel.size() != 3) {
+        throw std::runtime_error("Invalid raw IMU sample: unexpected vector size");
+    }
+    for (float value : raw_quat) {
+        if (!std::isfinite(value)) {
+            throw std::runtime_error("Invalid raw IMU sample: non-finite quaternion component");
+        }
+    }
+    for (float value : raw_ang_vel) {
+        if (!std::isfinite(value)) {
+            throw std::runtime_error("Invalid raw IMU sample: non-finite angular velocity component");
+        }
+    }
+    const double raw_norm_sq = static_cast<double>(raw_quat[0]) * raw_quat[0] +
+                               static_cast<double>(raw_quat[1]) * raw_quat[1] +
+                               static_cast<double>(raw_quat[2]) * raw_quat[2] +
+                               static_cast<double>(raw_quat[3]) * raw_quat[3];
+    if (!std::isfinite(raw_norm_sq) || raw_norm_sq <= 1e-6) {
+        throw std::runtime_error("Invalid raw IMU sample: degenerate quaternion norm");
+    }
     Eigen::Quaternionf q_body =
         Eigen::Quaternionf(raw_quat[0], raw_quat[1], raw_quat[2], raw_quat[3]) * extrinsic_q_inv_;
     q_body.normalize();

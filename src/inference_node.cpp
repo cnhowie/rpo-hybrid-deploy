@@ -6,6 +6,7 @@
 #include <sys/mman.h>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -236,6 +237,7 @@ void InferenceNode::reset_runtime_state() {
     }
     // Other policies reset their reference when activated.
     if (auto& generator = active_policy().reference_generator) generator->reset();
+    stand_stable_ticks_ = 0;
     clear_obs_history();
     selected_entry_idx_ = 0;
     // Back to each policy's first motion and latent: earlier entries are applied last.
@@ -254,6 +256,7 @@ const char* InferenceNode::start_inference() {
     // The robot may have turned while paused. Realign on the next reference step.
     std::lock_guard<std::mutex> lock(mode_mutex_);
     if (auto& generator = active_policy().reference_generator) generator->realign();
+    stand_stable_ticks_ = 0;
     is_running_.store(true);
     return "Inference started";
 }
@@ -282,22 +285,22 @@ InferenceNode::PolicyRuntime& InferenceNode::active_policy() {
     return policies_[playback_.policy_index()];
 }
 
-// Caller holds mode_mutex_.
-void InferenceNode::process_switch() {
+// Caller holds mode_mutex_. Returns true when a switch was applied.
+bool InferenceNode::process_switch() {
     SwitchRequest req;
     {
         std::lock_guard<std::mutex> lock(pending_switch_mutex_);
         req = std::exchange(pending_switch_, {});
     }
-    if (req.type == SwitchRequestType::None) return;
+    if (req.type == SwitchRequestType::None) return false;
     const auto* active = playback_.active();
     const Playback::Entry* entry = nullptr;
     if (req.type == SwitchRequestType::Play) {
         entry = &playback_.entry(req.entry_idx);
         // Only file-backed entries can be replayed.
-        if (entry == active && !entry->motion && !entry->latent) return;
+        if (entry == active && !entry->motion && !entry->latent) return false;
     } else if (!active) {
-        return;
+        return false;
     }
 
     const int from = playback_.policy_index();
@@ -306,7 +309,16 @@ void InferenceNode::process_switch() {
     if (policy_changed && !switch_graph_[from][target]) {
         RCLCPP_WARN(get_logger(), "Cannot switch directly from %s to %s",
                     active_policy().spec.name.c_str(), policies_[target].spec.name.c_str());
-        return;
+        return false;
+    }
+    if (req.type == SwitchRequestType::Play && entry != nullptr &&
+        policies_[target].spec.gravity_z_upper < 0.0f) {
+        const int kStandHoldTicks = std::max(1, static_cast<int>(std::round(0.4f / policy_dt_)));
+        if (stand_stable_ticks_ < kStandHoldTicks) {
+            RCLCPP_WARN(get_logger(), "Rejecting Play %s: stand hold %d/%d ticks not met",
+                        entry->name.c_str(), stand_stable_ticks_, kStandHoldTicks);
+            return false;
+        }
     }
     {
         std::lock_guard<std::mutex> lock(interrupt_mutex_);
@@ -317,8 +329,10 @@ void InferenceNode::process_switch() {
     if (entry) use_entry_files(*entry);
     clear_obs_history(true);
     if (policy_changed) apply_policy_settings();
+    stand_stable_ticks_ = 0;
     RCLCPP_INFO(get_logger(), "Policy %s, entry %s", active_policy().spec.name.c_str(),
                 entry ? entry->name.c_str() : "idle");
+    return true;
 }
 
 // Caller holds mode_mutex_. Only policy changes update controller settings.
@@ -378,6 +392,26 @@ void InferenceNode::initialize_runtime_state() {
 void InferenceNode::sample_robot_state(const PolicySpec& spec) {
     robot_->sample_imu(imu_);
     robot_->copy_joints(joints_);
+    if (imu_.quat.size() != 4 || imu_.ang_vel.size() != 3) {
+        throw std::runtime_error("Invalid IMU sample: unexpected vector size");
+    }
+    for (float value : imu_.quat) {
+        if (!std::isfinite(value)) {
+            throw std::runtime_error("Invalid IMU sample: non-finite quaternion component");
+        }
+    }
+    for (float value : imu_.ang_vel) {
+        if (!std::isfinite(value)) {
+            throw std::runtime_error("Invalid IMU sample: non-finite angular velocity component");
+        }
+    }
+    const double qnorm_sq = static_cast<double>(imu_.quat[0]) * imu_.quat[0] +
+                            static_cast<double>(imu_.quat[1]) * imu_.quat[1] +
+                            static_cast<double>(imu_.quat[2]) * imu_.quat[2] +
+                            static_cast<double>(imu_.quat[3]) * imu_.quat[3];
+    if (!std::isfinite(qnorm_sq) || qnorm_sq <= 1e-6) {
+        throw std::runtime_error("Invalid IMU sample: degenerate quaternion norm");
+    }
     const auto& q = imu_.quat;
     gravity_b_ = Eigen::Quaternionf(q[0], q[1], q[2], q[3]).inverse() * -Eigen::Vector3f::UnitZ();
     if (gravity_b_.z() > spec.gravity_z_upper) {
@@ -513,10 +547,33 @@ void InferenceNode::inference(std::chrono::microseconds period) {
 void InferenceNode::infer_once() {
     std::lock_guard<std::mutex> mode_lock(mode_mutex_);
     if (!is_running_) return;
-    process_switch();
+    const bool switched = process_switch();
     auto& policy = active_policy();
     const PolicySpec& spec = policy.spec;
     sample_robot_state(spec);
+    if (switched) {
+        stand_stable_ticks_ = 0;
+    } else {
+        const int kStandHoldTicks = std::max(1, static_cast<int>(std::round(0.4f / policy_dt_)));
+        bool cmd_zero = false;
+        {
+            std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
+            cmd_zero = std::abs(cmd_vel_[0]) < 0.05f && std::abs(cmd_vel_[1]) < 0.05f &&
+                       std::abs(cmd_vel_[2]) < 0.05f;
+        }
+        const float ang_norm = imu_.ang_vel.size() == 3
+            ? std::sqrt(imu_.ang_vel[0] * imu_.ang_vel[0] + imu_.ang_vel[1] * imu_.ang_vel[1] +
+                        imu_.ang_vel[2] * imu_.ang_vel[2])
+            : std::numeric_limits<float>::infinity();
+        float qd_sq_sum = 0.0f;
+        for (float qd : joints_.velocity) qd_sq_sum += qd * qd;
+        const float qd_rms = joints_.velocity.empty()
+            ? std::numeric_limits<float>::infinity()
+            : std::sqrt(qd_sq_sum / static_cast<float>(joints_.velocity.size()));
+        const bool stable = playback_.policy_index() == 0 && cmd_zero &&
+                            gravity_b_.z() < -0.990f && ang_norm < 0.15f && qd_rms < 0.25f;
+        stand_stable_ticks_ = stable ? std::min(stand_stable_ticks_ + 1, kStandHoldTicks) : 0;
+    }
     update_obs_history(policy);
     publish_imu(imu_);
     publish_joint_states(joints_, joint_state_msg_);

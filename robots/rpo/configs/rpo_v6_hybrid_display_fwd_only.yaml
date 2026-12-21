@@ -1,5 +1,5 @@
 policies:
-- ref: rpo_amp_v6_safe.yaml
+- ref: rpo_amp_v6_fwd_only.yaml
   name: amp
 - ref: rpo_supermimic_v6_safe.yaml
   name: supermimic

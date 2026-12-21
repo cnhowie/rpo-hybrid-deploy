@@ -169,7 +169,8 @@ class InferenceNode : public rclcpp::Node {
     void control(std::chrono::microseconds period);
     bool setup_thread(const char* name, const char* cpu_env, int cpu, int priority);
     void apply_action();
-    void sample_robot_state(const PolicySpec& spec);
+    void sample_robot_state();
+    void validate_robot_state(const PolicySpec& spec);
     void apply_interrupt();
     const char* init_motors();
     const char* deinit_motors();
@@ -180,6 +181,11 @@ class InferenceNode : public rclcpp::Node {
     bool request_switch(SwitchRequestType type);
     void set_pending_switch(SwitchRequest request) {
         std::lock_guard<std::mutex> lock(pending_switch_mutex_);
+        // Return/Stop has priority over Play within the same inference period.
+        if (pending_switch_.type == SwitchRequestType::Return &&
+            request.type == SwitchRequestType::Play) {
+            return;
+        }
         pending_switch_ = request;
     }
     bool process_switch();

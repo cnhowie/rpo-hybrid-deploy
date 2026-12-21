@@ -389,7 +389,7 @@ void InferenceNode::initialize_runtime_state() {
     perception_obs_buffer_.resize(perception_obs_num_);
 }
 
-void InferenceNode::sample_robot_state(const PolicySpec& spec) {
+void InferenceNode::sample_robot_state() {
     robot_->sample_imu(imu_);
     robot_->copy_joints(joints_);
     if (imu_.quat.size() != 4 || imu_.ang_vel.size() != 3) {
@@ -414,6 +414,9 @@ void InferenceNode::sample_robot_state(const PolicySpec& spec) {
     }
     const auto& q = imu_.quat;
     gravity_b_ = Eigen::Quaternionf(q[0], q[1], q[2], q[3]).inverse() * -Eigen::Vector3f::UnitZ();
+}
+
+void InferenceNode::validate_robot_state(const PolicySpec& spec) {
     if (gravity_b_.z() > spec.gravity_z_upper) {
         throw std::runtime_error("Robot fell down");
     }
@@ -547,33 +550,37 @@ void InferenceNode::inference(std::chrono::microseconds period) {
 void InferenceNode::infer_once() {
     std::lock_guard<std::mutex> mode_lock(mode_mutex_);
     if (!is_running_) return;
+
+    // One fresh sensor snapshot per inference tick (no duplicate sample_imu/copy_joints).
+    sample_robot_state();
+    std::array<float, 3> cmd_snapshot{};
+    {
+        std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
+        cmd_snapshot = cmd_vel_;
+    }
+    const int kStandHoldTicks = std::max(1, static_cast<int>(std::round(0.4f / policy_dt_)));
+    const float ang_norm = imu_.ang_vel.size() == 3
+        ? std::sqrt(imu_.ang_vel[0] * imu_.ang_vel[0] + imu_.ang_vel[1] * imu_.ang_vel[1] +
+                    imu_.ang_vel[2] * imu_.ang_vel[2])
+        : std::numeric_limits<float>::infinity();
+    float qd_sq_sum = 0.0f;
+    for (float qd : joints_.velocity) qd_sq_sum += qd * qd;
+    const float qd_rms = joints_.velocity.empty()
+        ? std::numeric_limits<float>::infinity()
+        : std::sqrt(qd_sq_sum / static_cast<float>(joints_.velocity.size()));
+    const bool stable = playback_.policy_index() == 0 &&
+                        std::abs(cmd_snapshot[0]) < 0.05f && std::abs(cmd_snapshot[1]) < 0.05f &&
+                        std::abs(cmd_snapshot[2]) < 0.05f &&
+                        gravity_b_.z() < -0.990f && ang_norm < 0.15f && qd_rms < 0.25f;
+    stand_stable_ticks_ = stable ? std::min(stand_stable_ticks_ + 1, kStandHoldTicks) : 0;
+
+    // Evaluate switch with fresh same-tick stability; Return/Stop priority is enforced in set_pending_switch().
     const bool switched = process_switch();
     auto& policy = active_policy();
     const PolicySpec& spec = policy.spec;
-    sample_robot_state(spec);
-    if (switched) {
-        stand_stable_ticks_ = 0;
-    } else {
-        const int kStandHoldTicks = std::max(1, static_cast<int>(std::round(0.4f / policy_dt_)));
-        bool cmd_zero = false;
-        {
-            std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
-            cmd_zero = std::abs(cmd_vel_[0]) < 0.05f && std::abs(cmd_vel_[1]) < 0.05f &&
-                       std::abs(cmd_vel_[2]) < 0.05f;
-        }
-        const float ang_norm = imu_.ang_vel.size() == 3
-            ? std::sqrt(imu_.ang_vel[0] * imu_.ang_vel[0] + imu_.ang_vel[1] * imu_.ang_vel[1] +
-                        imu_.ang_vel[2] * imu_.ang_vel[2])
-            : std::numeric_limits<float>::infinity();
-        float qd_sq_sum = 0.0f;
-        for (float qd : joints_.velocity) qd_sq_sum += qd * qd;
-        const float qd_rms = joints_.velocity.empty()
-            ? std::numeric_limits<float>::infinity()
-            : std::sqrt(qd_sq_sum / static_cast<float>(joints_.velocity.size()));
-        const bool stable = playback_.policy_index() == 0 && cmd_zero &&
-                            gravity_b_.z() < -0.990f && ang_norm < 0.15f && qd_rms < 0.25f;
-        stand_stable_ticks_ = stable ? std::min(stand_stable_ticks_ + 1, kStandHoldTicks) : 0;
-    }
+    // Validate the same fresh snapshot against the final active target policy (after switch or no switch).
+    validate_robot_state(spec);
+    if (switched) stand_stable_ticks_ = 0;
     update_obs_history(policy);
     publish_imu(imu_);
     publish_joint_states(joints_, joint_state_msg_);

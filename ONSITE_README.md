@@ -1,60 +1,62 @@
 # RPO V6 现场速查卡（并排副本 `roboparty_inference_v6`）
 
-> 官方原目录 `/home/hunnit/workspace1/roboparty_inference` 保持未改；本目录为独立并排副本。**首测只用 AMP 保守配置**（`clip_cmd=[-0.4,0.6,0,0,-0.6,0.6]`、`vy=0`、`gravity_z_upper=-0.3`、真实 URDF 限位）；演示只带 `wave / reach / dance0`，**暂不带 `dance1`**。
+> 官方原目录 `/home/hunnit/workspace1/roboparty_inference` 保持未修改。本副本仅供带安全守卫的现场版本使用；`ONSITE_README.md` 不替代现场安全评审。
 
-## 1. 目录结构（新增旁路文件，不覆盖官方原文件）
-- `src/robot_interface.cpp`：`sample_imu()` **归一化前**原始 IMU 有限值/范数预检（`raw_norm_sq > 1e-6`）；`src/inference_node.cpp/.hpp`：`sample_robot_state()` 二次有限/范数校验 + Play 站稳准入守卫（须 AMP、遥控零、直立 `gravity_b.z < -0.990`、`||ang_vel||<0.15`、`qd_rms<0.25` 连续 `0.4 s/20 拍`；`Stop` 永不拦；`gravity_z_upper>=0` 动作如 getup 不拦）。
-- `robots/rpo/models/`：`rpo_amp_v6_unified.onnx`、`policy_supermimic_v6_packed.onnx`
-- `robots/rpo/motions/`：`official_wave_mjlab.npz`、`official_reach_mjlab.npz`、`official_dance0_mjlab.npz`
-- `robots/rpo/configs/`：`rpo_amp_v6_safe.yaml`（AMP-only 首测）、`rpo_supermimic_v6_safe.yaml`（仅 wave/reach/dance0）、`rpo_v6_hybrid_safe.yaml`（串联两策略，`initial: amp`，过渡 0.25 s）
-- `verify_v6_hashes.sh`：资产/配置 SHA256 核验；`ONSITE_README.md`：本卡。
-- 官方原文件（`robots/rpo/configs/{amp,wave,...}.yaml`、原模型/动作、README 等）均保留。
+## 1. 上电前现场必须确认（现场负责人确认）
+1. **既有标定/零点方向与并联踝**：沿用现场既有标定基线，由现场确认各关节零点方向、并联踝机构映射与限位，不在本流程内重新标定或清零。
+2. **IMU 有效性及时间戳**：确认 IMU 型号/安装方向/extrinsic、数据有效性与时间戳链路正常，确认无冻结/过期数据。
+3. **驱动看门狗/断联行为**：确认电机驱动看门狗、断联动作、失能态与制动/保持特性已由现场验证，并明确异常时不会产生非预期力矩。
+4. **独立物理急停 + 防摔吊架支撑**：必须有独立于本程序的物理急停；首次测试必须在防摔吊架/保护支撑下进行，人员远离运动包络。
+5. **机载仅运行单一控制进程**：确认机载计算机只有一个 `inference_node` 控制进程占用 CAN/IMU/执行器，无其他遥操作或测试进程并行；确认原官方目录与启动命令可用作回退。
 
-## 2. 两种运行方式
-### A. 零编译：只拷模型/配置（首测 AMP-only 推荐）
-将 V6 旁路资产/配置拷入**现场已部署**包目录（不重编 C++，也没有 Play/IMU 新守卫，故仅先跑 AMP-only、不要按 Play）：
-```bash
-PKG_SHARE=<已安装的 roboparty_inference>/share/roboparty_inference/robots/rpo
-cp robots/rpo/models/rpo_amp_v6_unified.onnx "$PKG_SHARE/models/"
-cp robots/rpo/configs/rpo_amp_v6_safe.yaml "$PKG_SHARE/configs/"
-ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_amp_v6_safe joy:=xbox_xinput
-```
-（如果现场 launch 名/工作区不同，保持同一 `policy_config/model_dir/motion_dir/latent_dir` 参数映射即可。）
+## 2. 三份配置与适用阶段（严格按阶段，不混用）
+| 顺序 | 配置 | 限幅/用途 | 不可达工况 |
+|---|---|---|---|
+| 1 先 | `robots/rpo/configs/rpo_amp_v6_fwd_only.yaml` | AMP-only；`clip_cmd=[0.0,0.6,0.0,0.0,0.0,0.0]`，`gravity_z_upper=-0.3`，真实 URDF 限位；仅正向走/停 | 0 后退、0 转向 |
+| 2 再 | `robots/rpo/configs/rpo_amp_v6_turn_only.yaml` | AMP-only；`clip_cmd=[0.0,0.0,0.0,0.0,-0.6,0.6]`，`gravity_z_upper=-0.3`；仅原地 ±0.6 rad/s 转向 | 0 前后平移 |
+| 3 最后 | `robots/rpo/configs/rpo_v6_hybrid_display_fwd_only.yaml` | 串联 `rpo_amp_v6_fwd_only` + `rpo_supermimic_v6_safe`（`wave/reach/dance0`，`gravity_z_upper=-0.3`，无 dance1）；仅站立展示 + 正向再走 | 0 后退、0 转向叠加；全链路不可达前进叠转 |
 
-### B. 并排编译 `roboparty_inference_v6`（完整安全改动 + 站稳切换）
-在独立 colcon 工作区构建本副本（不要覆盖原安装；按现场 ROS2 构建环境）：
+`rpo_supermimic_v6_safe.yaml` 的 `clip_cmd` 同为 `[0.0,0.6,0.0,0.0,0.0,0.0]`，确保混合阶段无后退/转向路径。已移除旧 `rpo_amp_v6_safe.yaml` 与 `rpo_v6_hybrid_safe.yaml`，避免误启动。`verify_v6_hashes.sh` 会核验模型/动作/配置哈希并确认旧配置和 `official_dance1_mjlab.npz` 不存在。
+
+## 3. 目录与构建运行
+- 源码改动：`src/robot_interface.cpp`（`sample_imu()` 归一化前原始有限/范数预检，坏样本抛异常不替换四元数）；`src/inference_node.cpp/.hpp`（每拍单次采样新鲜快照→更新站稳计时→`process_switch` 当拍准入→目标策略安全检查；Return/Stop 优先于 Play 永不拦；二次有限/范数校验）。
+- 旁路资产：`robots/rpo/models/{rpo_amp_v6_unified.onnx, policy_supermimic_v6_packed.onnx}`、`robots/rpo/motions/official_{wave,reach,dance0}_mjlab.npz`、`robots/rpo/configs/{rpo_amp_v6_fwd_only.yaml, rpo_amp_v6_turn_only.yaml, rpo_supermimic_v6_safe.yaml, rpo_v6_hybrid_display_fwd_only.yaml}`；官方原文件保留不动。
+- **并排编译（正式首测路径）**：在独立 overlay 工作区构建本副本，避免覆盖原官方安装：
 ```bash
 source /opt/ros/<distro>/setup.bash
 cd /home/hunnit/workspace1/roboparty_inference_v6
 colcon build --paths . --packages-select roboparty_inference --symlink-install
 source install/setup.bash
-# AMP-only 首测：
-ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_amp_v6_safe joy:=xbox_xinput
-# 站立展示/切换回归（含 wave/reach/dance0 + 站稳准入）：
-ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_v6_hybrid_safe joy:=xbox_xinput
+ros2 pkg prefix roboparty_inference   # 必须指向 v6 overlay
+# 阶段1：
+ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_amp_v6_fwd_only joy:=xbox_xinput
+# 阶段2：
+ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_amp_v6_turn_only joy:=xbox_xinput
+# 阶段3：
+ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_v6_hybrid_display_fwd_only joy:=xbox_xinput
 ```
-（若现场工作区已包含同名包，请用独立 overlay 目录，避免覆盖原官方安装；启动前确认 `ros2 pkg prefix roboparty_inference` 指向 v6 overlay。）
+- **0 编译仅拷模型/配置**：把 `robots/rpo/models/`、`motions/`、`configs/` 中对应文件拷入现场已有部署的包 share 对应目录后按原启动命令加载；该方式不包含本次 v6 C++ 守卫，**不作为正式首测路径，不支持 Play/混合展示/异常安全验证**，仅用于在受控支撑下确认模型与配置文件路径可用；正式首测与切换必须使用上面的并排编译 v6 overlay。
 
-## 3. 现场 5 项核验
-1. **资产核验**：`bash verify_v6_hashes.sh` 全部 OK；确认无 `official_dance1_mjlab.npz`。
-2. **原目录与回退通路**：确认 `/home/hunnit/workspace1/roboparty_inference` 未被改动；记住原官方安装/launch 命令。
-3. **站立/Play 准入**：AMP 零指令站稳 ≥0.4 s 后 Play 才可进；运动中或刚停不足 0.4 s 按 Play 应被拒并继续稳走 AMP。
-4. **Stop 优先**：wave/reach/dance0 播放中随时按 Stop（Return）必须立即切回 AMP，不得被站稳守卫阻塞。
-5. **异常/限位/急停**：确认 IMU 非有限/零范数当拍报错停止（不替换单位四元数）、关节限位/跌倒异常停止、遥控超界被 `clip_cmd` 裁剪；发现异常立即回退。
+## 4. 现场 5 项核验（不主动制造异常/误切工况）
+1. 资产与配置：`bash verify_v6_hashes.sh` 全部 OK；确认旧 `rpo_amp_v6_safe.yaml`/`rpo_v6_hybrid_safe.yaml` 与 `official_dance1_mjlab.npz` 不存在。
+2. 原目录与回退：确认 `/home/hunnit/workspace1/roboparty_inference` 未改；记录原官方启动命令与安装环境。
+3. 阶段1（fwd_only）静态支撑：零指令站立 ≥1 s，确认 IMU 有效无异常日志；随后小幅正向 `vx=0.4→0` 测试走/停。
+4. 阶段2（turn_only）静态支撑：仅原地 `wz=+0.5→0`、`wz=-0.5→0` 小幅测试（确认无前后平移指令）。
+5. 阶段3（hybrid_display_fwd_only）静态支撑：零指令站稳 ≥0.4 s 后 Play 依次测试 `wave`、`reach`、`dance0` 完整周期与 Stop 回 AMP 再走；确认无异常/无跌倒/无越限，动作中随时 Stop 应切回 AMP。
 
-## 4. 分步首测顺序（先 AMP，后切换）
-1. 静止吊装/保护架 → 上电、电机使能/清零复位，确认 IMU 正常、无异常日志。
-2. 加载 `rpo_amp_v6_safe`，**先零指令站立 ≥ 0.4 s**；记录直立/无抖动。
-3. 低速小幅：`vx=+0.4 → 0`、`vx=-0.3 → 0`、原地 `wz=±0.5 → 0`，确认零越限/零跌倒/零异常（首测不扫 0.8）。
-4. 站立稳定后加载 `rpo_v6_hybrid_safe`：按 Play 进 `wave` 完整周期 → Stop 回 AMP 再走；再测 `reach`、`dance0`。
-5. 复测运动中/停稳不足 0.4 s 按 Play 应拒切；播放中 Stop 立即回 AMP；异常时人工急停。
+## 5. 分步首测顺序（先 fwd_only → 再 turn_only → 最后 hybrid_display_fwd_only）
+1. 完成上电前 5 项确认、挂好防摔吊架、确认物理急停有效；运行 `verify_v6_hashes.sh`。
+2. 启动 v6 overlay 的 `rpo_amp_v6_fwd_only`；零指令站立，确认无 fault/异常；小正向 `vx=0.4→0`，确认停稳；不发送转向/后退指令。
+3. 停止当前节点并确认退出，启动 `rpo_amp_v6_turn_only`；仅原地 `wz=±0.5→0` 小角度验证；不发送平移指令。
+4. 停止当前节点并确认退出，启动 `rpo_v6_hybrid_display_fwd_only`；零指令站稳 ≥0.4 s 后 Play 测试 `wave`、`reach`、`dance0`；播放中按 Stop 立即回 AMP，再走使用正向 `vx=0.4`。
+5. 若出现抖动、异常日志、保护触发或人员判断风险，立即按下独立物理急停并结束测试。
 
-## 5. 5 秒回退官方原目录
-发现任何异常立即停止控制/切回官方原版（本副本未改原目录）：
+## 6. 回退原官方目录（原目录未修改，不承诺固定时间）
+发生异常或需结束验证时：**先停止当前进程**（Ctrl-C；确认 `inference_node` 已完全退出、CAN/IMU 无残留控制进程），然后在干净环境 source 原官方安装/工作区，按原官方启动命令重启原官方目录的 launch/节点（原 `/home/hunnit/workspace1/roboparty_inference` 未修改，内容与哈希保持官方基线）。
 ```bash
-# 1) 停当前 v6 节点/launch（约 1 s）：Ctrl-C 或 pkill -INT -f 'roboparty_inference.*inference_node'
-# 2) 退出 v6 overlay（若 source 过）：source <原官方工作区>/install/setup.bash
-# 3) 启动原官方原目录/原安装的默认策略（约 2-3 s，恢复现场默认）
+# 1) 停止当前 v6 进程并确认退出
+# 2) 新开干净 shell，source <原官方工作区>/install/setup.bash
+# 3) 按原官方命令启动原目录（示例）：
 ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=amp joy:=xbox_xinput
 ```
-> 现场请按实际安装前缀替换 `<原官方工作区>`；原 `roboparty_inference` 目录、原模型/配置未覆盖，回退无需重编。若只执行了零编译拷贝（方式 A），覆盖回原 `rpo_amp_v6_safe` 之外的原 `amp.yaml` 或直接切回原 policy 即可；最稳妥仍是备份后切回原安装 launch。
+> 若现场使用不同的原官方启动入口，请以现场既有官方流程为准；本卡不规定固定回退耗时，务必确认进程切换完成且机载仅单一控制进程后再继续。

@@ -140,10 +140,10 @@ class InferenceNode : public rclcpp::Node {
         SwitchRequestType type = SwitchRequestType::None;
         size_t entry_idx = 0;
     };
-    std::mutex pending_switch_mutex_;
     SwitchRequest pending_switch_{};
     std::vector<rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr> services_;
 
+    // cmd_mutex_ is one atomic command/switch domain: cmd_vel_, active_clip_cmd_ and pending_switch_.
     std::mutex target_mutex_, perception_mutex_, interrupt_mutex_, cmd_mutex_, mode_mutex_, control_mutex_;
     std::vector<float> policy_target_q_, target_q_, filtered_q_, interrupt_q_;
     std::vector<float> perception_obs_buffer_;
@@ -180,7 +180,7 @@ class InferenceNode : public rclcpp::Node {
     void select_entry(size_t index);
     bool request_switch(SwitchRequestType type);
     void set_pending_switch(SwitchRequest request) {
-        std::lock_guard<std::mutex> lock(pending_switch_mutex_);
+        std::lock_guard<std::mutex> lock(cmd_mutex_);
         // Return/Stop has priority over Play within the same inference period.
         if (pending_switch_.type == SwitchRequestType::Return &&
             request.type == SwitchRequestType::Play) {
@@ -188,7 +188,8 @@ class InferenceNode : public rclcpp::Node {
         }
         pending_switch_ = request;
     }
-    bool process_switch();
+    // Caller holds mode_mutex_. Processes only the same-tick snapshot, never reads pending_switch_.
+    bool process_switch(SwitchRequest request);
 
     struct PlaybackInputs {
         std::optional<MotionLoader::Format> motion;

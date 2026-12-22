@@ -285,13 +285,8 @@ InferenceNode::PolicyRuntime& InferenceNode::active_policy() {
     return policies_[playback_.policy_index()];
 }
 
-// Caller holds mode_mutex_. Returns true when a switch was applied.
-bool InferenceNode::process_switch() {
-    SwitchRequest req;
-    {
-        std::lock_guard<std::mutex> lock(pending_switch_mutex_);
-        req = std::exchange(pending_switch_, {});
-    }
+// Caller holds mode_mutex_. Processes the same-tick snapshot. Returns true when a switch was applied.
+bool InferenceNode::process_switch(SwitchRequest req) {
     if (req.type == SwitchRequestType::None) return false;
     const auto* active = playback_.active();
     const Playback::Entry* entry = nullptr;
@@ -553,10 +548,14 @@ void InferenceNode::infer_once() {
 
     // One fresh sensor snapshot per inference tick (no duplicate sample_imu/copy_joints).
     sample_robot_state();
+    // Atomically snapshot cmd_vel_ and consume pending_switch_ under one lock: callbacks cannot
+    // slip a new Play with a newer cmd_vel_ between the two reads, and no lock can invert.
     std::array<float, 3> cmd_snapshot{};
+    SwitchRequest switch_snapshot{};
     {
         std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
         cmd_snapshot = cmd_vel_;
+        switch_snapshot = std::exchange(pending_switch_, {});
     }
     const int kStandHoldTicks = std::max(1, static_cast<int>(std::round(0.4f / policy_dt_)));
     const float ang_norm = imu_.ang_vel.size() == 3
@@ -574,8 +573,9 @@ void InferenceNode::infer_once() {
                         gravity_b_.z() < -0.990f && ang_norm < 0.15f && qd_rms < 0.25f;
     stand_stable_ticks_ = stable ? std::min(stand_stable_ticks_ + 1, kStandHoldTicks) : 0;
 
-    // Evaluate switch with fresh same-tick stability; Return/Stop priority is enforced in set_pending_switch().
-    const bool switched = process_switch();
+    // Evaluate the same-tick switch snapshot with fresh same-tick stability; Return/Stop priority
+    // is enforced when requests enter pending_switch_ under cmd_mutex_.
+    const bool switched = process_switch(switch_snapshot);
     auto& policy = active_policy();
     const PolicySpec& spec = policy.spec;
     // Validate the same fresh snapshot against the final active target policy (after switch or no switch).

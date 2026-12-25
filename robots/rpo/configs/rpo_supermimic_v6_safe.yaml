@@ -1,6 +1,7 @@
 model: policy_supermimic_v6_packed.onnx
 motions: [official_wave_mjlab.npz, official_reach_mjlab.npz, official_dance0_mjlab.npz, yundong0_mjlab.npz,
-  dance2_subject5_hl.npz, dance2_subject3_hl.npz, kneel_single_l01.npz, kneel_double_l01.npz]
+  dance2_subject5_hl.npz, dance2_subject3_hl.npz, kneel_single_l01.npz, kneel_double_l01.npz,
+  dance2_subject4_hl.npz]
 obs_layout: partymimic_proprio:75, partymimic_quat:8, motion_partymimic:360@0
 frame_stack: 10
 obs_stack_order: obs_major

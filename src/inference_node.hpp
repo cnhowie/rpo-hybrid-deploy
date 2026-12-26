@@ -33,6 +33,7 @@
 #include "utils/reference_generator.hpp"
 #include <std_srvs/srv/trigger.hpp>
 #include "robot_interface.hpp"
+#include "utils/v7_guard.hpp"
 
 class InferenceNode;
 
@@ -152,6 +153,14 @@ class InferenceNode : public rclcpp::Node {
     std::array<double, 6> active_clip_cmd_;
     std::array<float, 3> cmd_vel_{};
     int stand_stable_ticks_ = 0;
+    v7::Watchdog watchdog_;
+    v7::Recorder recorder_;
+    v7::Record command_meta_{};  // target_mutex_, paired with target_q_
+    RobotInterface::JointState control_feedback_;
+    std::array<float,v7::axes> step_{}, anchor_{};
+    float accel_step_ = 0;
+    int hold_ticks_ = 0, hold_left_ = 0;
+    bool rotate_log_ = false;
     RobotInterface::JointState joints_;
     RobotInterface::ImuState imu_;
     Eigen::Vector3f gravity_b_;
@@ -170,7 +179,7 @@ class InferenceNode : public rclcpp::Node {
     bool setup_thread(const char* name, const char* cpu_env, int cpu, int priority);
     void apply_action();
     void sample_robot_state();
-    void validate_robot_state(const PolicySpec& spec);
+    void validate_robot_state(const PolicySpec& spec, v7::Record& record);
     void apply_interrupt();
     const char* init_motors();
     const char* deinit_motors();

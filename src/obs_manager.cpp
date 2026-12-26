@@ -359,7 +359,7 @@ void InferenceNode::get_aligned_quat_obs(std::vector<float>& segment) {
 void InferenceNode::get_pose_window_obs(std::vector<float>& segment) {
     const auto& motion = *active_policy().motion_loader;
     const auto frame = playback_.frame(motion.get_fps(), motion.get_num_frames());
-    write_pose_window(motion, frame, segment, playback_.active() != nullptr);
+    write_pose_window(motion, frame, segment, !hold_left_ && playback_.active() != nullptr);
 }
 
 void InferenceNode::get_root_quat_obs(std::vector<float>& segment) {

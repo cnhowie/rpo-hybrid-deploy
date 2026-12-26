@@ -40,18 +40,25 @@ void InferenceNode::subs_joy_callback(const std::shared_ptr<sensor_msgs::msg::Jo
         use_joy_velocity_ = !use_joy_velocity_;
         {
             std::lock_guard<std::mutex> lock(cmd_mutex_);
-            cmd_vel_.fill(0.0f);
+            watchdog_.reset(cmd_vel_, true);
         }
         RCLCPP_INFO(get_logger(), "Controlled by %s", use_joy_velocity_ ? "joy" : "/cmd_vel");
     } else if (use_joy_velocity_) {
         std::lock_guard<std::mutex> lock(cmd_mutex_);
-        cmd_vel_ = joy_mapper_.compute_cmd_vel(msg->axes, active_clip_cmd_);
+        if (is_running_) {
+            if (msg->axes.empty() || !std::all_of(msg->axes.begin(), msg->axes.end(),
+                                                   [](float x) { return std::isfinite(x); }))
+                watchdog_.reset(cmd_vel_, true);
+            else
+                watchdog_.receive(cmd_vel_, joy_mapper_.compute_cmd_vel(msg->axes, active_clip_cmd_), v7::now_ns());
+        }
     }
     const auto run = [this](auto action) {
         try {
             const char* message = (this->*action)();
             RCLCPP_INFO(get_logger(), "%s", message);
         } catch (const std::exception& e) {
+            recorder_.event(e.what());
             RCLCPP_WARN(get_logger(), "%s", e.what());
         }
     };
@@ -107,9 +114,14 @@ void InferenceNode::subs_live_reference_callback(const std::shared_ptr<std_msgs:
 void InferenceNode::subs_cmd_callback(const std::shared_ptr<geometry_msgs::msg::Twist> msg) {
     if (!use_joy_velocity_) {
         std::unique_lock<std::mutex> lock(cmd_mutex_);
-        cmd_vel_[0] = static_cast<float>(std::clamp(msg->linear.x, active_clip_cmd_[0], active_clip_cmd_[1]));
-        cmd_vel_[1] = static_cast<float>(std::clamp(msg->linear.y, active_clip_cmd_[2], active_clip_cmd_[3]));
-        cmd_vel_[2] = static_cast<float>(std::clamp(msg->angular.z, active_clip_cmd_[4], active_clip_cmd_[5]));
+        if (!is_running_) return;
+        if (!std::isfinite(msg->linear.x) || !std::isfinite(msg->linear.y) || !std::isfinite(msg->angular.z))
+            return watchdog_.reset(cmd_vel_, true);
+        v7::Watchdog::Command next{};
+        next[0] = static_cast<float>(std::clamp(msg->linear.x, active_clip_cmd_[0], active_clip_cmd_[1]));
+        next[1] = static_cast<float>(std::clamp(msg->linear.y, active_clip_cmd_[2], active_clip_cmd_[3]));
+        next[2] = static_cast<float>(std::clamp(msg->angular.z, active_clip_cmd_[4], active_clip_cmd_[5]));
+        watchdog_.receive(cmd_vel_, next, v7::now_ns());
     }
 }
 
@@ -142,13 +154,20 @@ void InferenceNode::subs_joint_ref_callback(const std::shared_ptr<sensor_msgs::m
 const char* InferenceNode::init_motors() {
     if (robot_->is_init_) throw std::runtime_error("Motors are already initialized");
     if (reset_thread_.joinable()) reset_thread_.join();
+    if (rotate_log_) {
+        recorder_.open_log(joint_num_);
+        rotate_log_ = false;
+    }
     robot_->init_motors();
     return "Motors initialized successfully";
 }
 
 const char* InferenceNode::deinit_motors() {
+    recorder_.event("deinit requested");
     reset_runtime_state();
+    rotate_log_ = true;
     robot_->deinit_motors();
+    recorder_.flush_stopped();
     return "Motors deinitialized successfully";
 }
 
@@ -165,8 +184,10 @@ const char* InferenceNode::start_joint_reset() {
                 robot_->reset_joints(base.joint_default_angle, base.kp, base.kd);
                 RCLCPP_INFO(get_logger(), "%s", robot_->is_init_ ? "Motors reset" : "Motor reset interrupted");
             } catch (const std::exception& e) {
+                recorder_.event(e.what());
                 RCLCPP_WARN(get_logger(), "Failed to reset motors: %s", e.what());
             } catch (...) {
+                recorder_.event("unknown reset fault");
                 RCLCPP_ERROR(get_logger(), "Motor reset failed with an unknown exception");
             }
             reset_thread_running_ = false;
@@ -182,11 +203,12 @@ void InferenceNode::setup_services() {
     using Trigger = std_srvs::srv::Trigger;
     const auto bind = [this](const char* name, auto action) {
         services_.push_back(create_service<Trigger>(name,
-            [action](std::shared_ptr<Trigger::Request>, std::shared_ptr<Trigger::Response> response) {
+            [this,action](std::shared_ptr<Trigger::Request>, std::shared_ptr<Trigger::Response> response) {
                 try {
                     response->message = action();
                     response->success = true;
                 } catch (const std::exception& e) {
+                    recorder_.event(e.what());
                     response->success = false;
                     response->message = e.what();
                 }

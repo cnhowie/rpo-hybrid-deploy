@@ -48,6 +48,21 @@ InferenceNode::InferenceNode() : Node("inference_node") {
     joint_num_ = config.joint_num;
     dt_ = config.dt;
     policy_dt_ = dt_ * config.decimation;
+    recorder_.open_log(joint_num_);
+    const auto option = [](const char* name) {
+        const char* value = std::getenv(name);
+        if (!value) return 0.0;
+        char* end = nullptr;
+        const double x = std::strtod(value, &end);
+        if (end == value || *end || !std::isfinite(x) || x < 0 || x > 1e6)
+            throw std::runtime_error(std::string("Invalid ") + name);
+        return x;
+    };
+    const double hold = option("RPO_BLEND_IN_S");
+    if (hold > 5 || (hold > 0 && hold < policy_dt_))
+        throw std::runtime_error("Invalid blend duration");
+    hold_ticks_ = static_cast<int>(std::round(hold / policy_dt_));
+    accel_step_ = option("RPO_PD_MAX_ACCEL") * dt_ * dt_;
     const auto control_period = loop_period(dt_);
     const auto inference_period = loop_period(policy_dt_);
     policy_transition_duration_ = config.transition_duration;
@@ -92,12 +107,14 @@ InferenceNode::~InferenceNode() {
         try {
             robot_->deinit_motors();
         } catch (const std::exception& e) {
+            recorder_.event(e.what());
             RCLCPP_ERROR(get_logger(), "Failed to deinitialize motors during shutdown: %s", e.what());
         }
     }
     if (reset_thread_.joinable()) reset_thread_.join();
     if (inference_thread_.joinable()) inference_thread_.join();
     if (control_thread_.joinable()) control_thread_.join();
+    recorder_.event("shutdown");
 }
 
 void InferenceNode::setup_policy(int index, const std::string& motion_dir, const std::string& latent_dir,
@@ -215,7 +232,7 @@ void InferenceNode::reset_runtime_state() {
     }
     {
         std::unique_lock<std::mutex> lock(cmd_mutex_);
-        cmd_vel_.fill(0.0f);
+        watchdog_.reset(cmd_vel_, watchdog_.neutral_required);
         active_clip_cmd_ = base.clip_cmd;
     }
     {
@@ -225,6 +242,10 @@ void InferenceNode::reset_runtime_state() {
     {
         std::unique_lock<std::mutex> lock(target_mutex_);
         policy_transition_elapsed_ = policy_transition_duration_;
+        command_meta_ = {};
+        command_meta_.frame = -1;
+        step_.fill(0);
+        hold_left_ = 0;
         control_spec_ = &base;
         active_kp_ = base.kp;
         active_kd_ = base.kd;
@@ -257,13 +278,23 @@ const char* InferenceNode::start_inference() {
     std::lock_guard<std::mutex> lock(mode_mutex_);
     if (auto& generator = active_policy().reference_generator) generator->realign();
     stand_stable_ticks_ = 0;
+    std::lock_guard<std::mutex> control_lock(control_mutex_);
+    std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
+    watchdog_.reset(cmd_vel_, watchdog_.neutral_required);
+    recorder_.event("start");
     is_running_.store(true);
     return "Inference started";
 }
 
 const char* InferenceNode::stop_inference() {
     if (!is_running_.exchange(false)) throw std::runtime_error("Inference is already stopped");
-    set_pending_switch({});
+    std::lock_guard<std::mutex> mode_lock(mode_mutex_);
+    std::lock_guard<std::mutex> control_lock(control_mutex_);
+    std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
+    pending_switch_ = {};
+    watchdog_.reset(cmd_vel_, true);
+    step_.fill(0);
+    recorder_.event("pause");
     return "Inference stopped";
 }
 
@@ -324,6 +355,12 @@ bool InferenceNode::process_switch(SwitchRequest req) {
     if (entry) use_entry_files(*entry);
     clear_obs_history(true);
     if (policy_changed) apply_policy_settings();
+    hold_left_ = entry && entry->motion && from == 0 && target != 0 &&
+                 active_policy().spec.gravity_z_upper < 0 ? hold_ticks_ : 0;
+    if (hold_left_) {
+        std::lock_guard<std::mutex> lock(target_mutex_);
+        std::copy_n(filtered_q_.begin(), joint_num_, anchor_.begin());
+    }
     stand_stable_ticks_ = 0;
     RCLCPP_INFO(get_logger(), "Policy %s, entry %s", active_policy().spec.name.c_str(),
                 entry ? entry->name.c_str() : "idle");
@@ -378,6 +415,9 @@ void InferenceNode::initialize_runtime_state() {
     target_q_.resize(joint_num_);
     filtered_q_.resize(joint_num_);
     policy_target_q_.resize(joint_num_);
+    control_feedback_.position.resize(joint_num_);
+    control_feedback_.velocity.resize(joint_num_);
+    control_feedback_.effort.resize(joint_num_);
     joints_.position.resize(joint_num_);
     joints_.velocity.resize(joint_num_);
     joints_.effort.resize(joint_num_);
@@ -411,13 +451,18 @@ void InferenceNode::sample_robot_state() {
     gravity_b_ = Eigen::Quaternionf(q[0], q[1], q[2], q[3]).inverse() * -Eigen::Vector3f::UnitZ();
 }
 
-void InferenceNode::validate_robot_state(const PolicySpec& spec) {
+void InferenceNode::validate_robot_state(const PolicySpec& spec, v7::Record& record) {
     if (gravity_b_.z() > spec.gravity_z_upper) {
         throw std::runtime_error("Robot fell down");
     }
     const auto& limits = spec.joint_limits;
     for (size_t i = 0; i < limits.size() / 2; ++i) {
-        if (joints_.position[i] < limits[i * 2] || joints_.position[i] > limits[i * 2 + 1]) {
+        if (!std::isfinite(joints_.position[i]) || !std::isfinite(joints_.velocity[i]) ||
+            joints_.position[i] < limits[i * 2] || joints_.position[i] > limits[i * 2 + 1]) {
+            record.axis = i+1;
+            record.measured = joints_.position[i];
+            record.lo = limits[i*2];
+            record.hi = limits[i*2+1];
             throw std::runtime_error("Joint " + std::to_string(i + 1) + " out of limit");
         }
     }
@@ -444,6 +489,9 @@ void InferenceNode::apply_action() {
         return;
     }
     std::unique_lock<std::mutex> lock(target_mutex_);
+    auto row = command_meta_;
+    row.stamp = v7::now_ns();
+    row.n = joint_num_;
     const auto& spec = *control_spec_;
     float alpha = spec.act_alpha;
     if (policy_transition_elapsed_ < policy_transition_duration_) {
@@ -463,12 +511,19 @@ void InferenceNode::apply_action() {
         }
     }
     for (size_t i = 0; i < target_q_.size(); i++) {
-        filtered_q_[i] = alpha * target_q_[i] + (1.0f - alpha) * filtered_q_[i];
+        row.target[i] = target_q_[i];
+        const float next = alpha * target_q_[i] + (1.0f - alpha) * filtered_q_[i];
+        if (!std::isfinite(next)) throw std::invalid_argument("Supply one finite value per joint for p, v and tau; v and tau may be empty");
+        filtered_q_[i] = accel_step_ > 0 ? v7::limited(next,filtered_q_[i],step_[i],accel_step_) : next;
+        row.sent[i] = filtered_q_[i];
     }
     lock.unlock();
     // The control thread owns the blended gains. With transitions off, use the immutable policy.
     const bool blend = policy_transition_duration_ > 0.0f;
     robot_->apply_action(filtered_q_, {}, blend ? active_kp_ : spec.kp, blend ? active_kd_ : spec.kd);
+    robot_->copy_joints(control_feedback_);
+    row.feedback(control_feedback_);
+    recorder_.control(row);
 }
 
 bool InferenceNode::setup_thread(const char* name, const char* cpu_env, int cpu, int priority) {
@@ -495,6 +550,7 @@ bool InferenceNode::setup_thread(const char* name, const char* cpu_env, int cpu,
         if (error == 0) return true;
         RCLCPP_FATAL(get_logger(), "Failed to set realtime priority for %s thread: %s", name, std::strerror(error));
     }
+    recorder_.event("thread setup failed");
     rclcpp::shutdown();
     return false;
 }
@@ -507,6 +563,8 @@ void InferenceNode::control(std::chrono::microseconds period) {
         try {
             apply_action();
         } catch (const std::exception& e) {
+            is_running_.store(false);
+            recorder_.event(e.what());
             RCLCPP_FATAL(this->get_logger(), "Exception in control thread: %s", e.what());
             rclcpp::shutdown();
             return;
@@ -527,6 +585,7 @@ void InferenceNode::inference(std::chrono::microseconds period) {
             infer_once();
         } catch (const std::exception& e) {
             is_running_.store(false);
+            recorder_.event(e.what());
             RCLCPP_FATAL(get_logger(), "Exception in inference thread: %s", e.what());
             rclcpp::shutdown();
             return;
@@ -543,17 +602,40 @@ void InferenceNode::inference(std::chrono::microseconds period) {
 }
 
 void InferenceNode::infer_once() {
+    const auto entered = v7::now_ns();
     std::lock_guard<std::mutex> mode_lock(mode_mutex_);
     if (!is_running_) return;
 
     // One fresh sensor snapshot per inference tick (no duplicate sample_imu/copy_joints).
+    v7::Record row{};
+    row.stamp = entered;
+    row.axis = -1;  // No policy target available until output validation completes.
+    struct Finish {
+        v7::Recorder& recorder;
+        v7::Record& row;
+        ~Finish() { recorder.inference(row); }
+    } finish{recorder_,row};
+    auto describe = [&] {
+        row.policy = playback_.policy_index();
+        row.entry[0] = 0;
+        row.frame = -1;
+        if (const auto* entry = playback_.active()) {
+            std::strncpy(row.entry, entry->name.c_str(), sizeof(row.entry)-1);
+            if (entry->motion)
+                row.frame = playback_.frame(entry->motion->get_fps(), entry->motion->get_num_frames());
+        }
+    };
+    describe();
     sample_robot_state();
+    row.n = joint_num_;
+    row.feedback(joints_);
     // Atomically snapshot cmd_vel_ and consume pending_switch_ under one lock: callbacks cannot
     // slip a new Play with a newer cmd_vel_ between the two reads, and no lock can invert.
     std::array<float, 3> cmd_snapshot{};
     SwitchRequest switch_snapshot{};
     {
         std::lock_guard<std::mutex> cmd_lock(cmd_mutex_);
+        if (watchdog_.expire(cmd_vel_,v7::now_ns())) recorder_.event("command timeout");
         cmd_snapshot = cmd_vel_;
         switch_snapshot = std::exchange(pending_switch_, {});
     }
@@ -579,13 +661,16 @@ void InferenceNode::infer_once() {
     auto& policy = active_policy();
     const PolicySpec& spec = policy.spec;
     // Validate the same fresh snapshot against the final active target policy (after switch or no switch).
-    validate_robot_state(spec);
+    if (switched) describe();
+    validate_robot_state(spec,row);
     if (switched) stand_stable_ticks_ = 0;
     update_obs_history(policy);
     publish_imu(imu_);
     publish_joint_states(joints_, joint_state_msg_);
     gather_obs_history(policy, policy.ctx.input_buffer);
-    playback_.advance(policy_dt_);
+    const float blend = hold_left_ ? float(hold_ticks_-hold_left_+1)/hold_ticks_ : 1.f;
+    if (hold_left_) --hold_left_;
+    else playback_.advance(policy_dt_);
 
     policy.ctx.run();
     const auto& actions = policy.ctx.output_buffer;
@@ -601,9 +686,12 @@ void InferenceNode::infer_once() {
             const float target_q = action * spec.action_scale[joint_idx] +
                                    static_cast<float>(spec.joint_default_angle[joint_idx]);
             policy_target_q_[joint_idx] = target_q;
-            target_q_[joint_idx] = target_q;
+            target_q_[joint_idx] = blend < 1 ? anchor_[joint_idx] + blend*(target_q-anchor_[joint_idx]) : target_q;
+            row.target[joint_idx] = target_q;
         }
         if (playback_.interrupting()) apply_interrupt();
+        row.axis = 0;
+        command_meta_ = row;
         std::copy(target_q_.begin(), target_q_.end(), action_msg_.position.begin());
     }
     publish_action();

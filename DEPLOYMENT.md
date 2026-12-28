@@ -6,15 +6,14 @@
 
 ## 0. 版本与安全边界（先读）
 
-- **主入口**：`rpo_v7_hybrid_omni_display.yaml`（AMP + 4 动作 SuperMimic，`initial: amp`，切换过渡 0.25 s）。
+- **主入口**：`rpo_v7_hybrid_omni_display.yaml`（AMP + 3 动作 SuperMimic，`initial: amp`，切换过渡 0.25 s）。
 - **纯 AMP 兜底**：`rpo_amp_v7_omni.yaml`。
-- **纯 4 动作入口**：`rpo_supermimic_v7_safe5.yaml`（文件名保留兼容既有命令，实际 4 条精选稳妥动作）。
+- **纯 3 动作入口**：`rpo_supermimic_v7_safe5.yaml`（文件名保留兼容既有命令，实际 3 条精选官方原生动作）。
 - **模型**：`policy_supermimic_v7_17k_packed.onnx`（11.33 MB，SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`）+ `rpo_amp_v6_unified.onnx`（SHA256 `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214`）。
-- **4 动作菜单（由稳到难，手柄默认首项 index 0）**：
+- **3 动作菜单（由稳到难，手柄默认首项 index 0）**：
   1. `official_reach_mjlab`（官方 Reach，**默认首项，最稳**）
   2. `yundong0_mjlab`（综合律动，双脚全程贴地）
-  3. `official_wave_mjlab`（官方 Wave，前两条稳后再测）
-  4. `dance2_subject5_hl`（舞蹈 5，压轴试）
+  3. `official_wave_mjlab`（官方 Wave 挥手打招呼，前两条稳后再测）
 - **安全边界**：仅 Joint 1/2/7/8 四个髋轴内侧软限位放宽至 `±0.35 rad`，**仅是部署端软件熔断边界**；其余 19 轴（含并联踝、手肘、膝、臂）维持官方 URDF 严限位；Gazebo/URDF 物理关节范围仍是 `±0.2 rad`。软件边界不等于机械/自碰撞安全验证，实机表现与机械安全边界必须靠**承重吊架/保护绳 + 物理急停**受控验证。
 - **原版保留**：机器人原有工作空间（默认示例 `~/roboparty_deploy`，以现场实际为准）、原 `robot.yaml` 标定、原策略文件和原启动方式均不改；V7 只放进新的隔离工作空间。
 - **V7 关键保护**：原版 5 秒黑匣子环形缓存保留；速度源/遥控 250 ms 超时自动清零三轴速度，超时/暂停恢复/换源/无效速度后需回零一次才重新接收非零指令；动态平滑默认关闭（`RPO_BLEND_IN_S=0`、`RPO_PD_MAX_ACCEL=0`）。
@@ -41,7 +40,7 @@ grep '^motions:' robots/rpo/configs/rpo_supermimic_v7_safe5.yaml
 - `thirdparty/cnpy` 行首无 `-`，提交为 `4e8810b1a8637695171ed346ce68f6984e585ef4`，`cnpy.h`/`cnpy.cpp` 非空；
 - V7 模型 SHA256 = `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`；
 - AMP 模型 SHA256 = `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214`；
-- `motions:` 顺序为 `official_reach_mjlab.npz, yundong0_mjlab.npz, official_wave_mjlab.npz, dance2_subject5_hl.npz`。
+- `motions:` 顺序为 `official_reach_mjlab.npz, yundong0_mjlab.npz, official_wave_mjlab.npz`。
 
 如果 clone 时漏了 `--recursive`：
 
@@ -162,7 +161,7 @@ mkdir -p /tmp/v7_guard_log && RPO_LOG_DIR=/tmp/v7_guard_log /tmp/v7_guard_test a
 
 每次启动前确认吊架已承重、机器人周围清场、物理急停可及、原控制节点已完全退出、只有一套 `/inference_node`。
 
-**主启动（默认 V7 Hybrid：AMP + 4 动作）**：
+**主启动（默认 V7 Hybrid：AMP + 3 动作）**：
 
 ```bash
 cd "$HOME/roboparty_deploy_v7"
@@ -234,16 +233,15 @@ cd "$HOME/roboparty_deploy_v7"
 2. 小幅度右摇杆前进/后退、左右横移，确认全向速度响应和停车；再轻点 `LT`/`RT` 左右转向。
 3. 确认松手回中后速度归零/停下；如果速度残留或异常，停止运动测试，按 `X` 失能/急停排查。
 
-### 6.2 4 动作严格按菜单顺序 1→4 测试
+### 6.2 3 动作严格按菜单顺序 1→3 测试
 
-先确认 AMP 站稳（0.4 s 条件满足），用十字键左/右选择对应项、按 `LB` 播放；观察动作、用吊架保护，结束或异常时按 `RB` 回 AMP；**1–2 优先测稳，3–4 确认前面稳定后再测**：
+先确认 AMP 站稳（0.4 s 条件满足），用十字键左/右选择对应项、按 `LB` 播放；观察动作、用吊架保护，结束或异常时按 `RB` 回 AMP；**1–2 优先测稳，3 确认前面稳定后再测**：
 
 | 菜单序号 | index | 动作 | 说明 | 测试建议 |
 |---:|---:|---|---|---|
 | 1 | 0 | `official_reach_mjlab`（Reach） | 默认首项，最稳，双脚贴地 | **优先测试**；确认前伸、回 AMP 平稳 |
 | 2 | 1 | `yundong0_mjlab` | 综合律动，双脚贴地 | **优先测试**；确认节奏动作与回 AMP |
-| 3 | 2 | `official_wave_mjlab`（Wave） | 官方挥手（有抬脚/右髋调整） | 1–2 均稳后再测 |
-| 4 | 3 | `dance2_subject5_hl`（舞蹈 5） | LAFAN1 舞蹈高光 | 1–3 均稳后再测，吊架全程保护 |
+| 3 | 2 | `official_wave_mjlab`（Wave） | 官方挥手打招呼（有抬脚/右髋调整） | 1–2 均稳后再测 |
 
 **不要中途强行按 `RB` 切入极端姿态**；如动作异常，优先拍物理急停/确保吊架，而不是争抢按键。全程不允许离开急停人员。
 

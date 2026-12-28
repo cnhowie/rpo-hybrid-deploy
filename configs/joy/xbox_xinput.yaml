@@ -3,10 +3,12 @@
 # Available XInput buttons: A, B, X, Y, LB, RB, BACK, START, HOME, L_STICK, R_STICK
 # Available XInput axes: LX, LY, LT, RX, RY, RT, DPAD_X, DPAD_Y (use +/- in actions, or chords like LB+A)
 
+# JoyMapper::compute_cmd_vel uses (raw * scale) * clip_hi, then clamps to [clip_lo, clip_hi].
+# Keep scale=1.0 so full stick/trigger travel maps linearly to clip_hi; deadzone=0.08 suppresses center drift.
 cmd_vel:
-  vx:   { axis: RY, scale: 1.0, deadzone: 0.0 }
-  vy:   { axis: RX, scale: 1.0, deadzone: 0.0 }
-  vyaw: { positive: LT, negative: RT, scale: 1.0, deadzone: 0.0 }
+  vx:   { axis: RY, scale: 1.0, deadzone: 0.08 }
+  vy:   { axis: RX, scale: 1.0, deadzone: 0.08 }
+  vyaw: { positive: LT, negative: RT, scale: 1.0, deadzone: 0.08 }
 
 actions:
   toggle_motors: X

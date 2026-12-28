@@ -78,6 +78,11 @@ ros2 launch roboparty_inference inference.launch.py \
 - 纯 AMP `robots/rpo/configs/rpo_amp_v7_omni.yaml`
 - 纯 3 动作 `robots/rpo/configs/rpo_supermimic_v7_safe5.yaml`（保留原文件名以兼容既有启动命令，默认含 3 条精选官方原生动作）
 
+### AMP 全向速度框与 Xbox 手柄死区
+
+- 纯 AMP `robots/rpo/configs/rpo_amp_v7_omni.yaml` 的统一定稿速度框：`clip_cmd: [-0.2, 0.6, -0.15, 0.15, -0.5, 0.5]`（`vx` 前进 ≤ 0.60 m/s、后退 ≥ -0.20 m/s；`vy` 左右横移 ±0.15 m/s；`vyaw` 原地转向 ±0.50 rad/s）。该框已在官方 9634c8b + 并联踝解耦链 250 Hz 全向矩阵（纯轴 + 8 个三轴打满角点 + 急停/反向/越框，0/8/12 ms 共 99 runs）100% 通过：0 fault、0 越限、0 跌倒、0 电机饱和，最大踝电机力矩 22.953 N·m。
+- 默认 Xbox 手柄配置 `configs/joy/xbox_xinput.yaml`：三轴 `vx/vy/vyaw` 的 `deadzone` 均为 **0.08**（消除实体手柄回零漂移导致的原地踏步），`scale` 保持 **1.0**。`JoyMapper::compute_cmd_vel` 的计算式为 `clamp((raw * scale) * clip_hi, clip_lo, clip_hi)`，因此 `scale=1.0` 时摇杆/扳机满行程线性映射到定稿框正向上限 `vx=0.60`、`vy=0.15`、`vyaw=0.50`；偏移 ≤ 0.08 时输出为 0，反向请求由 `clip_cmd` 下限裁剪，松手回中应停止，仍需遵守 250 ms 断联清零保护。（注意：若把 `scale` 写成 0.60/0.15/0.50 会与 `clip_hi` 二次相乘，满行程只剩 0.36/0.0225/0.25，反而降低速度。）
+
 ## 默认 3 动作菜单与现场验证顺序（由稳到难）
 
 默认入口 `rpo_v7_hybrid_omni_display.yaml` 加载以下 3 条已验收真实全身官方原生动作（均经 MuJoCo + Gazebo 闭环与 GIF 视觉复核，按由稳到难排列）。**手柄默认首项为最稳的 `official_reach_mjlab`（Reach）**：

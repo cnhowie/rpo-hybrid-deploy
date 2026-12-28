@@ -12,7 +12,8 @@
 ## 2. V7 核心变更摘要
 
 - **V7_17k 策略**：`robots/rpo/models/policy_supermimic_v7_17k_packed.onnx`，约 **11.33 MB**（11,328,837 字节），SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`。
-- **全向 AMP**：`robots/rpo/models/rpo_amp_v6_unified.onnx`（SHA256 `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214`），主入口 `rpo_v7_hybrid_omni_display.yaml` 先 `initial: amp`，支持全向速度框行走，可按 `LB/RB` 与 SuperMimic 切换。
+- **全向 AMP**：`robots/rpo/models/rpo_amp_v6_unified.onnx`（SHA256 `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214`），主入口 `rpo_v7_hybrid_omni_display.yaml` 先 `initial: amp`，支持全向速度框行走，可按 `LB/RB` 与 SuperMimic 切换。**定稿 `clip_cmd: [-0.2, 0.6, -0.15, 0.15, -0.5, 0.5]`**（`vx` 前进上限 0.60 / 后退 -0.20 m/s，`vy` ±0.15 m/s，`vyaw` ±0.50 rad/s）；已通过官方 9634c8b + 并联踝 250 Hz 全向矩阵 99/99（0/8/12 ms，0 fault/0 越限/0 跌倒/0 饱和，最大踝力矩 22.953 N·m）。
+- **Xbox 手柄死区/映射**：`configs/joy/xbox_xinput.yaml` 三轴 `deadzone=0.08`（抑制回零漂移导致原地踏步），`scale` 保持 **1.0**；`JoyMapper::compute_cmd_vel` 计算 `(raw * scale) * clip_hi` 后裁剪，故满行程线性映射到定稿框正向上限 `vx=0.60`、`vy=0.15`、`vyaw=0.50`；偏移 ≤0.08 输出为 0，反向受 `clip_cmd` 下限裁剪，松手回中应停止。（若把 `scale` 写成 0.60/0.15/0.50 会二次相乘，满行程降到 0.36/0.0225/0.25，不要这样改。）
 - **3 动作菜单（由稳到难）**：`rpo_supermimic_v7_safe5.yaml` 的 `motions:`（文件名保留历史命名，实际 3 条精选官方原生全身动作）：
   1. `official_reach_mjlab.npz`（Reach，**默认首项，最稳**）
   2. `yundong0_mjlab.npz`（综合律动，双脚贴地）
@@ -76,7 +77,7 @@ cat robots/rpo/configs/rpo_v7_hybrid_omni_display.yaml
 | **需要秒级回退原版** | 现场要求停止 V7 | 先由现场按正常停机：吊架承重、`/stop_inference`、`/deinit_motors` 确认红灯、退出 V7 screen；然后另开终端 `cd ~/roboparty_deploy && ./tools/start_robot.sh rpo <现场原策略>`；原目录未改，无需重编译。远端 `main` 固定 `d7e5bb404f5eacd9265e4c731f8447bf9d331bea`（勿覆盖原目录） |
 | **`inference_ms` 接近/超过 20 ms 或抖动** | 黑匣子 `inference_ms` 统计 `>=20ms`/`>=50ms` 或推理间隔 >25 ms | 停止运动测试；检查板端负载/热降频/多进程/CPU 亲和与日志；现场负责人确认且吊架保护下才可试 `RPO_BLEND_IN_S=0.2 RPO_PD_MAX_ACCEL=2000`（默认双关，须确认 env 未被 sudo 丢弃）；未解决则保留日志交技术负责人，禁止改限位/权重/代码 |
 | **`start_robot.sh` 不存在** | 新目录不是官方工作空间副本 / 未复制 `tools/` | 确认并排复制了现场官方 `roboparty_deploy` 的 `tools/start_robot.sh`；否则只能用 `ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_v7_hybrid_omni_display joy:=xbox_xinput`（纯 AMP 换 `rpo_amp_v7_omni`），并确保 `joy_node`、FastDDS/CPU 配置与现场一致 |
-| **手柄无数据/断联、暂停后机器人不动或速度残留** | `/joy --once` 无消息；V7 250 ms 超时保护触发 | 由现场确认；V7 超时/暂停恢复/换源后须**松手回中一次**（全零）才重新接收非零速度；检查 `joy_node`、手柄电量/USB、DDS 域；B 不是失能；异常立即物理急停 |
+| **手柄无数据/断联、回零原地踏步、暂停后机器人不动或速度残留** | `/joy --once` 无消息；V7 250 ms 超时保护触发；或手柄回零漂移 | 确认使用最新 `configs/joy/xbox_xinput.yaml`：三轴 `deadzone=0.08`、`scale=1.0`（满行程映射到 `clip_hi`）、`clip_cmd=[-0.2,0.6,-0.15,0.15,-0.5,0.5]`；偏移 ≤0.08 应输出 0，若仍踏步让现场检查实体摇杆回中/更换手柄，不要擅自把 deadzone 改回 0 或把 scale 改成 0.60/0.15/0.50（会二次相乘降低速度）；V7 超时/暂停恢复/换源后须**松手回中一次**（全零）才重新接收非零速度；检查 `joy_node`、电量/USB、DDS 域；B 不是失能；异常立即物理急停 |
 | **关节越界/故障/异响/失稳** | 黑匣子 `joint_1based`、`measured/lower/upper` 或 `fault` 事件；现场观察异常 | 现场立即按物理急停/确保吊架；Agent 只读保留原始黑匣子与终端日志；不要现场改限值或重启硬试；交技术负责人分析 |
 
 ## 7. 交接汇报格式（给现场/远程团队）

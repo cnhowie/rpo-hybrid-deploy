@@ -13,25 +13,22 @@
 
 - **V7_17k 策略**：`robots/rpo/models/policy_supermimic_v7_17k_packed.onnx`，约 **11.33 MB**（11,328,837 字节），SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`。
 - **全向 AMP**：`robots/rpo/models/rpo_amp_v6_unified.onnx`（SHA256 `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214`），主入口 `rpo_v7_hybrid_omni_display.yaml` 先 `initial: amp`，支持全向速度框行走，可按 `LB/RB` 与 SuperMimic 切换。
-- **7 动作菜单（由稳到难）**：`rpo_supermimic_v7_safe5.yaml` 的 `motions:`（文件名保留历史命名，实际 7 条）：
-  1. `cmu_bow_113_02.npz`（鞠躬，**默认首项**）
-  2. `yundong0_mjlab.npz`
-  3. `cmu_stretch_111_32.npz`（伸展）
-  4. `official_reach_mjlab.npz`
-  5. `official_wave_mjlab.npz`
-  6. `dance2_subject5_hl.npz`
-  7. `dance2_subject3_hl.npz`
+- **4 动作菜单（由稳到难）**：`rpo_supermimic_v7_safe5.yaml` 的 `motions:`（文件名保留历史命名，实际 4 条精选真实全身动作）：
+  1. `official_reach_mjlab.npz`（Reach，**默认首项，最稳**）
+  2. `yundong0_mjlab.npz`（综合律动，双脚贴地）
+  3. `official_wave_mjlab.npz`（官方挥手）
+  4. `dance2_subject5_hl.npz`（LAFAN1 舞蹈 5）
 - **5 秒黑匣子**：保留原版环形缓存，250 Hz 最近 1250 控制行 + 50 Hz 最近 250 推理行 + 32 事件，预分配约 1.21 MB；默认 `/var/tmp/rpo-v7-XXXXXX`，可用 `RPO_LOG_DIR` 指定已有可写目录；用 `scripts/read_v7_log.py` 解析。
 - **250 ms 遥控超时防暴冲**：速度源 250 ms 无新包则在下次推理快照前清零三轴速度；超时/暂停恢复/换源/无效速度后必须先收到一次全零指令才重新接收非零速度。限制：`joy_node` 重复发旧值、推理线程卡死或总线失效时不能识别/保证停车；B 仅暂停推理，不是失能/急停。
 - **4 髋轴 `±0.35 rad`**：仅 Joint 1/2/7/8 的部署端软件熔断边界，其余 19 轴（含并联踝、手肘、膝、臂）维持官方严限位；Gazebo/URDF 物理范围仍 `±0.2 rad`，**不是机械/自碰撞安全边界**，实机需吊架 + 急停受控验证。
 - **动态平滑默认关闭**：`RPO_BLEND_IN_S=0`、`RPO_PD_MAX_ACCEL=0`；仅实验选项。
-- **启动入口**：主入口 `rpo_v7_hybrid_omni_display.yaml`、纯 AMP `rpo_amp_v7_omni.yaml`、纯 7 动作 `rpo_supermimic_v7_safe5.yaml`；官方工作空间内 `./tools/start_robot.sh rpo rpo_v7_hybrid_omni_display`（纯 AMP 兜底 `./tools/start_robot.sh rpo rpo_amp_v7_omni`）。
+- **启动入口**：主入口 `rpo_v7_hybrid_omni_display.yaml`、纯 AMP `rpo_amp_v7_omni.yaml`、纯 4 动作 `rpo_supermimic_v7_safe5.yaml`；官方工作空间内 `./tools/start_robot.sh rpo rpo_v7_hybrid_omni_display`（纯 AMP 兜底 `./tools/start_robot.sh rpo rpo_amp_v7_omni`）。
 
 ## 3. 你可以代做的操作
 
 在获得用户/现场授权后：
 
-1. **笔记本只读检查**：检查分支、子模块、模型哈希、7 条 actions 顺序和配置文件；准备传输目录。
+1. **笔记本只读检查**：检查分支、子模块、模型哈希、4 条 actions 顺序和配置文件；准备传输目录。
 2. **SSH 只读巡检**：`hostname`、`uname -m`、`nproc`、`df -h`、`screen -ls`、`pgrep -af '[i]nference_node|[j]oy_node'`、`ros2 node list`、`ros2 param get ...`（只读）；记录原工作空间和原 `robot.yaml` 标定路径。
 3. **并排上传**：在**全新隔离目录**创建/传输（如 `~/rpo_transfer_v7`、`~/roboparty_deploy_v7`），不覆盖原目录；上传前先列出拟写路径并获得现场确认。
 4. **保留 `robot.yaml` 标定**：定位实际生效标定，`readlink -f`/`sha256sum` 记录，`cp -L` 复制到新工作空间副本并 `cmp` 验证；**原标定和原工作空间只读不改**。

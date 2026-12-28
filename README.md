@@ -51,7 +51,7 @@ source install/setup.bash
 
 ### 3. 启动入口
 
-主入口（默认 V7 Hybrid：AMP + 7 动作 SuperMimic）：
+主入口（默认 V7 Hybrid：AMP + 4 动作 SuperMimic）：
 
 ```bash
 ros2 launch roboparty_inference inference.launch.py \
@@ -65,7 +65,7 @@ ros2 launch roboparty_inference inference.launch.py \
   robot:=rpo policy:=rpo_amp_v7_omni joy:=xbox_xinput
 ```
 
-纯 7 动作入口（SuperMimic V7_17k）：
+纯 4 动作入口（SuperMimic V7_17k）：
 
 ```bash
 ros2 launch roboparty_inference inference.launch.py \
@@ -76,25 +76,20 @@ ros2 launch roboparty_inference inference.launch.py \
 
 - 主入口 `robots/rpo/configs/rpo_v7_hybrid_omni_display.yaml`（引用 `rpo_amp_v7_omni.yaml` 与 `rpo_supermimic_v7_safe5.yaml`，初始策略 `amp`）
 - 纯 AMP `robots/rpo/configs/rpo_amp_v7_omni.yaml`
-- 纯 7 动作 `robots/rpo/configs/rpo_supermimic_v7_safe5.yaml`（保留原文件名以兼容既有启动命令，默认含 7 条动作）
+- 纯 4 动作 `robots/rpo/configs/rpo_supermimic_v7_safe5.yaml`（保留原文件名以兼容既有启动命令，默认含 4 条精选稳妥动作）
 
-## 默认 7 动作菜单与现场验证顺序（由稳到难）
+## 默认 4 动作菜单与现场验证顺序（由稳到难）
 
-默认入口 `rpo_v7_hybrid_omni_display.yaml` 加载以下 7 条已验收动作（配置顺序即菜单顺序，按由稳到难/由简到繁排列；未集成候选动作不替换默认入口）。**手柄默认首项为最稳的 `cmu_bow_113_02` 鞠躬**：
+默认入口 `rpo_v7_hybrid_omni_display.yaml` 加载以下 4 条已验收真实全身原生动作（均经 MuJoCo + Gazebo 闭环与 GIF 视觉复核，按由稳到难排列）。**手柄默认首项为最稳的 `official_reach_mjlab`（Reach）**：
 
 | 菜单顺序 | 动作 | 文件 | 说明/来源 |
 |---:|---|---|---|
-| 1（默认首项） | cmu_bow_113_02（鞠躬） | `cmu_bow_113_02.npz` | CMU 113_02 Bow，最稳/最简单开场；CMU MoCap 重定向部署件（四重体检通过） |
-| 2 | yundong0 | `yundong0_mjlab.npz` | 综合律动/运动片段 0 |
-| 3 | cmu_stretch_111_32（舒展） | `cmu_stretch_111_32.npz` | CMU 111_32 Stretch and Yawn，高举/扩胸舒展；CMU MoCap 重定向部署件（四重体检通过） |
-| 4 | Reach | `official_reach_mjlab.npz` | 官方伸手/前伸动作 |
-| 5 | Wave | `official_wave_mjlab.npz` | 官方挥手（Wave） |
-| 6 | dance2_subject5 | `dance2_subject5_hl.npz` | LAFAN1 `dance2_subject5` 舞蹈高光片段 |
-| 7 | dance2_subject3 | `dance2_subject3_hl.npz` | LAFAN1 `dance2_subject3` 舞蹈高光片段 |
+| 1（默认首项） | Reach | `official_reach_mjlab.npz` | 官方伸手/前伸（双脚贴地，Gazebo 200ms 局部振荡最低 0.461°，V7 改善 80%） |
+| 2 | yundong0 | `yundong0_mjlab.npz` | 官方综合律动 0（双脚贴地，局部振荡 0.685°） |
+| 3 | Wave | `official_wave_mjlab.npz` | 官方挥手（局部振荡 0.738°，起步有抬脚与右髋调整，前两条稳后再测） |
+| 4 | dance2_subject5 | `dance2_subject5_hl.npz` | LAFAN1 舞蹈高光（V7 消除旧 V6 踝电机饱和，压轴试） |
 
-推荐现场验证顺序：**AMP 站稳 → cmu_bow_113_02 → yundong0 → cmu_stretch_111_32 → Reach → Wave → dances（dance2_subject5 / dance2_subject3）**（即菜单由稳到难顺序）；每次动作播完先 Return 回 AMP，再选下一条。
-
-新增两条 CMU 动作来自 `rpo_v7_new_motions_auto/approved_motions/` 的部署用 NPZ（已通过四重体检，且与 Gazebo 跨引擎快筛副本逐字节一致），SHA256：`cmu_bow_113_02.npz` = `f32a188e65fec852ed7764a0d9dd5b5fc8eddc87bd7e36d8bfeec3af5f1b2a80`；`cmu_stretch_111_32.npz` = `4ef40ad95ad7cb6b06f596acb81369b1012c2a886af8f2c4e1bae40a6c2a9937`。动作字段与来源详见 `robots/rpo/motions/README.md`。
+推荐现场验证顺序：**AMP 站稳 → Reach → yundong0 → Wave → dance2_subject5**（即菜单顺序 1→4）；每次动作播完先 Return 回 AMP，再选下一条。动作字段与来源详见 `robots/rpo/motions/README.md`。
 
 ## 重要边界、风险与默认关闭的实验项
 
@@ -108,7 +103,7 @@ ros2 launch roboparty_inference inference.launch.py \
 - **动态平滑开关默认关闭**：`RPO_BLEND_IN_S`、`RPO_PD_MAX_ACCEL` 默认均为 0（未设置）。二者仅作为实验选项，可能引入首帧保持、跟踪滞后或反向超调风险，未经验证不要开启；详见 `V7_GUARD.md`。
 - **原版 5 秒黑匣子保持不变**：250 Hz 控制环最近 1250 行 + 50 Hz 推理环最近 250 行 + 最近 32 个事件，约 1.21 MB 环形预分配；默认 `/var/tmp`，可用 `RPO_LOG_DIR` 指定已有可写目录；现场使用 `python3 scripts/read_v7_log.py "$LOG" --events`（或重定向 JSONL）解析，停止写入后再解析，详见 `V7_GUARD.md`。黑匣子不能替代独立急停或机械限位。
 - **一键无损回退**：远端 `main` 分支保持 V6 基线 `d7e5bb4` 不动。现场异常或需要回退时，切回 `main` 分支（V6 基线）或直接使用机器人原有独立工作空间即可秒级回退，不影响 V7 分支与模型资产。
-- **模型与配置指纹**：`policy_supermimic_v7_17k_packed.onnx` SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`；默认配置 7 动作列表（首项 `cmu_bow_113_02`）与 `±0.35` 髋软限位见 `rpo_supermimic_v7_safe5.yaml` / `rpo_amp_v7_omni.yaml`。
+- **模型与配置指纹**：`policy_supermimic_v7_17k_packed.onnx` SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`；默认配置 4 动作列表（首项 `official_reach_mjlab`）与 `±0.35` 髋软限位见 `rpo_supermimic_v7_safe5.yaml` / `rpo_amp_v7_omni.yaml`。
 
 ## 回退方式
 

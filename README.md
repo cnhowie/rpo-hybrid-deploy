@@ -7,6 +7,11 @@ RPO 人形机器人 V7 运控发布仓库：AMP（`rpo_amp_v6_unified.onnx`）+ 
 - 远端 `main`：保留 `d7e5bb4`（V6 回退基线，不动）
 - 许可证：GPL-3.0（见 `LICENSE`）
 
+## 现场文档导航
+
+- **真机现场操作手册（老板/现场负责人直接照做）**：[`DEPLOYMENT.md`](DEPLOYMENT.md)（克隆、SSH/SCP、隔离部署、`robot.yaml` 标定保留、编译启动、手柄按键、分步测试、黑匣子、RDK X5 排查、秒级回退）
+- **现场 Agent 执行手册（笔记本 OpenCode/现场 Agent）**：[`AGENT_HANDOFF.md`](AGENT_HANDOFF.md)（V7 变更摘要、Agent 可做操作、红线、故障速查与汇报格式）
+
 ## 克隆（必须带 `--recursive`）
 
 `thirdparty/cnpy` 是 git 子模块（`https://github.com/rogersce/cnpy`，提交 `4e8810b1a8637695171ed346ce68f6984e585ef4`），编译依赖其中的 `cnpy.h` / `cnpy.cpp`：

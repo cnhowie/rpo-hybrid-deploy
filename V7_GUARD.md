@@ -5,7 +5,7 @@
 ## V7 发布边界与回退
 
 - 克隆必须带子模块：`git clone --recursive --branch v7-release https://github.com/cnhowie/rpo-hybrid-deploy.git`（`thirdparty/cnpy` 固定在 `4e8810b1a8637695171ed346ce68f6984e585ef4`）。
-- 默认入口 `robots/rpo/configs/rpo_v7_hybrid_omni_display.yaml` 加载 AMP + 5 动作菜单（配置顺序 Wave / Reach / yundong0 / dance2_subject5 / dance2_subject3）；推荐现场验证顺序 `AMP → Reach → yundong0 → Wave → dances`。未集成候选动作不替换默认入口。
+- 默认入口 `robots/rpo/configs/rpo_v7_hybrid_omni_display.yaml` 加载 AMP + 7 动作菜单（配置顺序由稳到难：cmu_bow_113_02 / yundong0 / cmu_stretch_111_32 / Reach / Wave / dance2_subject5 / dance2_subject3）；默认首项为最稳的 `cmu_bow_113_02`，推荐现场验证顺序 `AMP → cmu_bow_113_02 → yundong0 → cmu_stretch_111_32 → Reach → Wave → dances`。未集成候选动作不替换默认入口。
 - 4 个髋轴（Joint 1/2/7/8：`left_thigh_yaw`、`left_thigh_roll`、`right_thigh_yaw`、`right_thigh_roll`）的 `±0.35 rad` 仅为部署端软件熔断边界；其余 19 轴（含并联踝、手肘、手臂、膝盖等）保持官方 URDF 严限位。Gazebo/URDF 物理关节范围仍为 `±0.2 rad`，软件阈值不等于机械安全边界，实机需吊架/保护绳 + 急停受控验证。
 - 动态平滑 `RPO_BLEND_IN_S`、`RPO_PD_MAX_ACCEL` 默认关闭（为 0）；仅作实验选项，未经验证不要开启。
 - 原版 5 秒黑匣子环形缓存保持不变（1250 控制行 + 250 推理行 + 32 事件，约 1.21 MB），解析方式见下文；停止写入后再读，不能替代独立急停或机械限位。

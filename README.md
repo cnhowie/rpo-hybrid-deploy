@@ -1,23 +1,44 @@
-# RPO V7 Hybrid Deploy（`v7-release`）
+# RPO V8 Hybrid Deploy（`v8-release`）
 
-RPO 人形机器人 V7 运控发布仓库：AMP（`rpo_amp_v6_unified.onnx`）+ SuperMimic V7_17k（`policy_supermimic_v7_17k_packed.onnx`）混合部署，保留原版 5 秒黑匣子与已验收默认配置。
+RPO 人形机器人 V8 运控发布仓库：锁定 AMP `v2_plus150.onnx` + SuperMimic V8-58_scratch_30k（`rpo_supermimic_v8_30k_primary.onnx`）混合部署，3 动作菜单为 **Reach / Wave / official_dance1**。本分支基于 `v7-release`（`c933096`）创建，保留 `v7-release` 与远端 `main`（V6 基线 `d7e5bb4`）不动；只包含主 30k 模型与 V7 既有 3999 回退资产，**不包含备用模型/配置**。
 
 - GitHub：<https://github.com/cnhowie/rpo-hybrid-deploy>
-- 发布分支：`v7-release`
+- 发布分支：`v8-release`
+- 基线分支：`v7-release` = `c933096bea4d1bb69d3b8994e539dfc6abb02f23`（保持不动）
 - 远端 `main`：保留 `d7e5bb4`（V6 回退基线，不动）
 - 许可证：GPL-3.0（见 `LICENSE`）
 
 ## 现场文档导航
 
-- **真机现场操作手册（老板/现场负责人直接照做）**：[`DEPLOYMENT.md`](DEPLOYMENT.md)（克隆、SSH/SCP、隔离部署、`robot.yaml` 标定保留、编译启动、手柄按键、分步测试、黑匣子、RDK X5 排查、秒级回退）
-- **现场 Agent 执行手册（笔记本 OpenCode/现场 Agent）**：[`AGENT_HANDOFF.md`](AGENT_HANDOFF.md)（V7 变更摘要、Agent 可做操作、红线、故障速查与汇报格式）
+- **真机现场操作手册（老板/现场负责人直接照做）**：[`DEPLOYMENT.md`](DEPLOYMENT.md)（克隆、SSH/SCP、隔离部署、`robot.yaml` 标定保留、编译启动、手柄按键、分步测试、黑匣子、RDK X5 排查、一键回退 3999）
+- **现场 Agent 执行手册（笔记本 OpenCode/现场 Agent）**：[`AGENT_HANDOFF.md`](AGENT_HANDOFF.md)（V8 变更摘要、Agent 可做操作、红线、故障速查与汇报格式）
+- 看门狗与黑匣子机制说明仍见 [`V7_GUARD.md`](V7_GUARD.md)（V8 沿用同一套守卫与黑匣子实现）。
+- 说明：`robots/rpo/motions/README.md` 为历史 V7 动作清单说明，保留作资料；**V8 最终 3 动作严格以 `robots/rpo/configs/rpo_supermimic_v8_30k_menu3.yaml` 和本文档为准**。
+
+## 锁定资产与指纹
+
+| 资产 | 文件 | SHA256 |
+|---|---|---|
+| AMP 主模型 V8 | `robots/rpo/models/rpo_amp_v8_v2_plus150.onnx` | `fc7bce014a3697d10b93a862caaebe2313672e2a61893f302c486851fa31b22d` |
+| SuperMimic 主模型 30k | `robots/rpo/models/rpo_supermimic_v8_30k_primary.onnx` | `aa6cee4c242106e4dfc3041a1f61da315716483e880d2f616157e66f5f15d16f` |
+| V7 既有 3999 回退模型（保留） | `robots/rpo/models/rpo_amp_v6_unified.onnx` | `691571c7e82f07a9833f5a61b4ae3e632eb52cbd0de81970e3d1fc82ec336214` |
+| Reach 动作 | `robots/rpo/motions/01_official_reach.npz` | `fe522fecf713e22a0f5d4cea57313d074168734ab631792933c3fd4d82515f73` |
+| Wave 动作 | `robots/rpo/motions/02_official_wave.npz` | `586aef2af40c6ef38141b407ba0af0dabdfe19484252f25a3b9ecd449217d91b` |
+| official_dance1 动作 | `robots/rpo/motions/03_official_dance1.npz` | `80bb90cf1f2fdb425e8c1b7995656f6622e8b60ed684ab7f18743d8af3b4843e` |
+| V8 主启动配置 | `robots/rpo/configs/rpo_v8_hybrid_30k_primary.yaml` | `05d280383946c1e7ac16ae2fc11ef1f1e55fecf85f0eec3c4e4a8af93475f331` |
+| V8 AMP 配置 | `robots/rpo/configs/rpo_amp_v8_omni.yaml` | `a5176d15513c7351b2406c946209916fb2db260fd9b9448bab215f576da44632` |
+| V8 SuperMimic 3 动作配置 | `robots/rpo/configs/rpo_supermimic_v8_30k_menu3.yaml` | `05c605528dd6b191ca943358df57e93348fe16cc2903d8eda337a105f12cb938` |
+| Xbox 手柄映射（原样保留） | `configs/joy/xbox_xinput.yaml` | `5c18dc422a6300a66e3dbff65f1f603f754551dc8d8355ec008235309f61fba6` |
+
+- 现场 `robot.yaml` 标定不随仓库发布；仓库自带 `robots/rpo/robot.yaml` 为默认模板，**严禁拿它当现场标定，也绝不覆盖/改写现场标定**。部署时必须把现场实际标定复制到隔离新工作空间的 V8 副本中并核对哈希。
+- V8 配置沿用 V7 真实物理/软件限位、obs_layout、frame_stack、usd2urdf、action_scale、默认角度与 kp/kd；smoothing 保持默认关闭。`rpo_amp_v7_omni.yaml`（3999 + 旧速度框）与 `rpo_amp_v6_unified.onnx` 原样保留，用于一键回退 3999。
 
 ## 克隆（必须带 `--recursive`）
 
 `thirdparty/cnpy` 是 git 子模块（`https://github.com/rogersce/cnpy`，提交 `4e8810b1a8637695171ed346ce68f6984e585ef4`），编译依赖其中的 `cnpy.h` / `cnpy.cpp`：
 
 ```bash
-git clone --recursive --branch v7-release https://github.com/cnhowie/rpo-hybrid-deploy.git
+git clone --recursive --branch v8-release https://github.com/cnhowie/rpo-hybrid-deploy.git
 cd rpo-hybrid-deploy
 ```
 
@@ -49,51 +70,69 @@ colcon build --symlink-install --packages-select roboparty_inference
 source install/setup.bash
 ```
 
-### 3. 启动入口
+### 3. 启动入口（推荐使用现场工作空间自带的 `tools/start_robot.sh`）
 
-主入口（默认 V7 Hybrid：AMP + 3 动作 SuperMimic）：
+> `tools/start_robot.sh` 来自现场原官方 `roboparty_deploy` 工作空间（不在本仓库内）；按 `DEPLOYMENT.md` 并排复制现场工作空间后保留原启动命令不变。没有该脚本时使用下方 `ros2 launch` 兜底。
+
+**主启动（V8 Hybrid：AMP v2_plus150 + SuperMimic 30k 3 动作）**：
+
+```bash
+cd "$HOME/roboparty_deploy_v8"
+./tools/start_robot.sh rpo rpo_v8_hybrid_30k_primary
+```
+
+ROS 2 兜底：
 
 ```bash
 ros2 launch roboparty_inference inference.launch.py \
-  robot:=rpo policy:=rpo_v7_hybrid_omni_display joy:=xbox_xinput
+  robot:=rpo policy:=rpo_v8_hybrid_30k_primary joy:=xbox_xinput
 ```
 
-纯 AMP 入口：
+**纯 AMP（主锁定 v2_plus150 + 中档宽框）**：
 
 ```bash
-ros2 launch roboparty_inference inference.launch.py \
-  robot:=rpo policy:=rpo_amp_v7_omni joy:=xbox_xinput
+./tools/start_robot.sh rpo rpo_amp_v8_omni
+# 或 ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_amp_v8_omni joy:=xbox_xinput
 ```
 
-纯 3 动作入口（SuperMimic V7_17k）：
+**纯 3 动作 SuperMimic（V8 30k）**：
 
 ```bash
-ros2 launch roboparty_inference inference.launch.py \
-  robot:=rpo policy:=rpo_supermimic_v7_safe5 joy:=xbox_xinput
+./tools/start_robot.sh rpo rpo_supermimic_v8_30k_menu3
+# 或 ros2 launch roboparty_inference inference.launch.py robot:=rpo policy:=rpo_supermimic_v8_30k_menu3 joy:=xbox_xinput
 ```
 
-对应配置文件位于 `robots/rpo/configs/`：
+**一键回退 3999（保留原 V7 纯 AMP 配置与旧安全速度框）**：
 
-- 主入口 `robots/rpo/configs/rpo_v7_hybrid_omni_display.yaml`（引用 `rpo_amp_v7_omni.yaml` 与 `rpo_supermimic_v7_safe5.yaml`，初始策略 `amp`）
-- 纯 AMP `robots/rpo/configs/rpo_amp_v7_omni.yaml`
-- 纯 3 动作 `robots/rpo/configs/rpo_supermimic_v7_safe5.yaml`（保留原文件名以兼容既有启动命令，默认含 3 条精选官方原生动作）
+```bash
+./tools/start_robot.sh rpo rpo_amp_v7_omni
+```
 
-### AMP 全向速度框与 Xbox 手柄死区
+- `rpo_amp_v7_omni.yaml` 与 `rpo_amp_v6_unified.onnx`（SHA `691571c7...`，3999 回退模型）在本分支原样保留；该配置使用原 V7 旧速度框 `[-0.2, 0.6, -0.15, 0.15, -0.5, 0.5]`。
+- **不要**把 3999 回退模型套用 `rpo_amp_v8_omni.yaml` 的新宽框（新宽框只对 `v2_plus150` 完成验证）。
+- 回退后复核 `ros2 param get /inference_node policy_config` 指向 `rpo_amp_v7_omni`，且原工作空间/原 `robot.yaml` 未改。
 
-- 纯 AMP `robots/rpo/configs/rpo_amp_v7_omni.yaml` 的统一定稿速度框：`clip_cmd: [-0.2, 0.6, -0.15, 0.15, -0.5, 0.5]`（`vx` 前进 ≤ 0.60 m/s、后退 ≥ -0.20 m/s；`vy` 左右横移 ±0.15 m/s；`vyaw` 原地转向 ±0.50 rad/s）。该框已在官方 9634c8b + 并联踝解耦链 250 Hz 全向矩阵（纯轴 + 8 个三轴打满角点 + 急停/反向/越框，0/8/12 ms 共 99 runs）100% 通过：0 fault、0 越限、0 跌倒、0 电机饱和，最大踝电机力矩 22.953 N·m。
-- 默认 Xbox 手柄配置 `configs/joy/xbox_xinput.yaml`：三轴 `vx/vy/vyaw` 的 `deadzone` 均为 **0.08**（消除实体手柄回零漂移导致的原地踏步），`scale` 保持 **1.0**。`JoyMapper::compute_cmd_vel` 的计算式为 `clamp((raw * scale) * clip_hi, clip_lo, clip_hi)`，因此 `scale=1.0` 时摇杆/扳机满行程线性映射到定稿框正向上限 `vx=0.60`、`vy=0.15`、`vyaw=0.50`；偏移 ≤ 0.08 时输出为 0，反向请求由 `clip_cmd` 下限裁剪，松手回中应停止，仍需遵守 250 ms 断联清零保护。（注意：若把 `scale` 写成 0.60/0.15/0.50 会与 `clip_hi` 二次相乘，满行程只剩 0.36/0.0225/0.25，反而降低速度。）
+## V8 三动作菜单（由稳到难；手柄默认首项 index 0）
 
-## 默认 3 动作菜单与现场验证顺序（由稳到难）
+配置 `robots/rpo/configs/rpo_supermimic_v8_30k_menu3.yaml` 的 `motions:` 严格为：
 
-默认入口 `rpo_v7_hybrid_omni_display.yaml` 加载以下 3 条已验收真实全身官方原生动作（均经 MuJoCo + Gazebo 闭环与 GIF 视觉复核，按由稳到难排列）。**手柄默认首项为最稳的 `official_reach_mjlab`（Reach）**：
+| 菜单顺序 | index | 动作 | 文件 | 说明/来源 | 帧数 / 时长 |
+|---:|---:|---|---|---|---:|
+| 1（默认首项） | 0 | **Reach** | `01_official_reach.npz` | 官方伸手/前伸（`official_reach_mjlab.npz`），最稳，优先测 | 435 / 8.70 s |
+| 2 | 1 | **Wave** | `02_official_wave.npz` | 官方挥手打招呼（`official_wave_mjlab.npz`） | 218 / 4.36 s |
+| 3 | 2 | **official_dance1** | `03_official_dance1.npz` | 官方舞蹈 1（`official_dance1_mjlab.npz`），前两条稳后再测 | 999 / 19.98 s |
 
-| 菜单顺序 | 动作 | 文件 | 说明/来源 |
-|---:|---|---|---|
-| 1（默认首项） | Reach | `official_reach_mjlab.npz` | 官方伸手/前伸（双脚贴地，Gazebo 200ms 局部振荡最低 0.461°，V7 改善 80%） |
-| 2 | yundong0 | `yundong0_mjlab.npz` | 官方综合律动 0（双脚贴地，局部振荡 0.685°） |
-| 3 | Wave | `official_wave_mjlab.npz` | 官方挥手打招呼（局部振荡 0.738°，起步有抬脚与右髋调整，前两条稳后再测） |
+- 已剔除 Tatsia、official_dance0、a3_swing_arms、yundong0、lift_box 等；V8 最终菜单仅以上 3 条。
+- 推荐现场测试顺序：**AMP 站稳 → Reach → Wave → official_dance1**（菜单 1→3）；每条动作播完停在末帧，必须按 `RB` 回 AMP 并确认站稳后再选下一条。
+- 动作结束不会自动回 AMP；异常时优先拍物理急停/确保吊架，不要强行在极端姿态按 `RB`。
 
-推荐现场验证顺序：**AMP 站稳 → Reach → yundong0 → Wave**（即菜单顺序 1→3）；每次动作播完先 Return 回 AMP，再选下一条。动作字段与来源详见 `robots/rpo/motions/README.md`。
+## AMP 全向速度框与 Xbox 手柄映射
+
+- `rpo_amp_v8_omni.yaml` 锁定中档安全框：`clip_cmd: [-0.20, 0.70, -0.25, 0.25, -0.60, 0.60]`（`vx` 前进 ≤ **0.70** m/s、后退 ≥ **-0.20** m/s；`vy` 左右横移 **±0.25** m/s；`vyaw` 原地转向 **±0.60** rad/s）。
+- 默认 Xbox 配置 `configs/joy/xbox_xinput.yaml` 与 V7 原样一致：三轴 `deadzone: 0.08`、`scale: 1.0`。`JoyMapper::compute_cmd_vel` 计算式为 `clamp((raw * scale) * clip_hi, clip_lo, clip_hi)`，满行程线性映射到正向上限 `vx=0.70`、`vy=0.25`、`vyaw=0.60`；偏移 ≤0.08 输出 0（消除回零漂移）。
+- **不要把 `scale` 改成 0.70/0.25/0.60**（会与 `clip_hi` 二次相乘降低满行程速度）；不要改 `deadzone` 除非现场明确要求并重新验证。
+- 保留 250 ms 速度源断联清零：超时、暂停恢复、换源或无效速度后必须先让摇杆/扳机回中一次（全零）才重新接收非零速度。`B` 只是暂停/启动推理，不是失能或急停。
+- 前进 0.70 m/s 松杆后仍有余速，向前至少留 **约 25 cm 刹停空间**（建议更大安全余量）。
 
 ## 重要边界、风险与默认关闭的实验项
 
@@ -102,25 +141,22 @@ ros2 launch roboparty_inference inference.launch.py \
   - Joint 2 `left_thigh_roll_joint`：`[-0.35, 1.0]`
   - Joint 7 `right_thigh_yaw_joint`：`[-0.35, 1.0]`
   - Joint 8 `right_thigh_roll_joint`：`[-1.0, 0.35]`
-  - 其余 19 轴（含手肘、手臂、膝盖与并联踝）维持官方 URDF/RPO 严限位不变。
-  - **Gazebo 物理关节范围仍为官方 URDF 的 `±0.2 rad`**（本仓库未改 URDF/SDF 物理限位，仅部署软件阈值放到 `±0.35 rad`）。软件限位放宽不代表机械/自碰撞安全边界，实机表现与机械安全边界仍需现场吊架/保护绳 + 急停受控验证。
-- **动态平滑开关默认关闭**：`RPO_BLEND_IN_S`、`RPO_PD_MAX_ACCEL` 默认均为 0（未设置）。二者仅作为实验选项，可能引入首帧保持、跟踪滞后或反向超调风险，未经验证不要开启；详见 `V7_GUARD.md`。
-- **原版 5 秒黑匣子保持不变**：250 Hz 控制环最近 1250 行 + 50 Hz 推理环最近 250 行 + 最近 32 个事件，约 1.21 MB 环形预分配；默认 `/var/tmp`，可用 `RPO_LOG_DIR` 指定已有可写目录；现场使用 `python3 scripts/read_v7_log.py "$LOG" --events`（或重定向 JSONL）解析，停止写入后再解析，详见 `V7_GUARD.md`。黑匣子不能替代独立急停或机械限位。
-- **一键无损回退**：远端 `main` 分支保持 V6 基线 `d7e5bb4` 不动。现场异常或需要回退时，切回 `main` 分支（V6 基线）或直接使用机器人原有独立工作空间即可秒级回退，不影响 V7 分支与模型资产。
-- **模型与配置指纹**：`policy_supermimic_v7_17k_packed.onnx` SHA256 `33c80a0db0d20ab80196b3b7741fab8851dca3bd3230a1e58f6c40e5deaeb518`；默认配置 3 动作列表（首项 `official_reach_mjlab`）与 `±0.35` 髋软限位见 `rpo_supermimic_v7_safe5.yaml` / `rpo_amp_v7_omni.yaml`。
+  - 其余 19 轴（含手肘、手臂、膝盖与并联踝）维持官方 URDF/RPO 严限位。Gazebo/URDF 物理关节范围仍为官方 URDF 的 `±0.2 rad`；软件限位不放宽机械/自碰撞安全边界，实机必须吊架/保护绳 + 物理急停受控验证。
+- **动态平滑开关默认关闭**：`RPO_BLEND_IN_S`、`RPO_PD_MAX_ACCEL` 默认均为 0（未设置）。未经验证不要开启，详见 `V7_GUARD.md`。
+- **原版 5 秒黑匣子保持不变**：250 Hz 控制环最近 1250 行 + 50 Hz 推理环最近 250 行 + 最近 32 个事件（约 1.21 MB）；默认 `/var/tmp`，可用 `RPO_LOG_DIR` 指定；用 `python3 scripts/read_v7_log.py "$LOG" --events` 解析，停止写入后再解析。黑匣子不能替代独立急停或机械限位。
+- **保留现场 `robot.yaml` 标定**：V8 发布包不包含现场标定；部署时从原工作空间实际生效路径复制到全新隔离工作空间，`cmp`/SHA256 一致后再启动，原标定与原工作空间只读保留。
+- **首次动态测试安全重点**：全程吊架承重 + 物理急停可及；第一轮先测左右侧移与斜向换向/松杆停步，再测前进 0.70、后退和转向；禁止在未确认安全的情况下直接满速连续运动。
+- **一键回退**：现场异常时先按正常顺序停止/失能，再启动 `rpo_amp_v7_omni`（原 V7 3999 配置）或切回原现场工作空间；不要覆盖原目录/原 `robot.yaml`。
 
 ## 回退方式
 
-1. 切回远端 `main`（V6 基线 `d7e5bb4`）：
-   ```bash
-   git fetch origin main
-   git checkout main
-   ```
-   或直接拉取 `main` 的 V6 部署包/原有独立工作空间；无需修改 V7 分支。
-2. 若已在现场启动 V7，先按既有安全流程暂停/失能并确认机器人由吊架或急停保护，再切换到原 V6 工作空间或 `main` 分支部署。
+1. **一键回退 3999 纯 AMP**：`./tools/start_robot.sh rpo rpo_amp_v7_omni`（原 V7 配置 + 原有 `rpo_amp_v6_unified.onnx`，旧速度框；不需要重编译）。
+2. **回退原现场工作空间**：确认 V8 已安全停止且电机失能后，在原 `roboparty_deploy` 工作空间执行现场原启动命令。
+3. **历史分支**：`v7-release`（`c933096`）与远端 `main`（`d7e5bb4`）保持不动；如需查看/部署 V7 发布，切到 `v7-release` 分支或原有 V7 隔离目录，不要混用 V8 配置与 V7 模型。
 
 ## 文档与安全记录
 
-- `V7_GUARD.md`：速度源看门狗（250 ms 断联清零、中性重捕获）、暂停/恢复语义、原版 5 秒黑匣子、两个实验开关与离线验证方法。
-- `scripts/read_v7_log.py`：黑匣子离线解析工具。
-- `tests/v7_guard_test.cpp`：看门狗/限速/黑匣子离线测试。
+- `DEPLOYMENT.md`：V8 真机现场操作手册（含隔离部署、`robot.yaml` 标定保留、启动/回退、手柄与分步测试）。
+- `AGENT_HANDOFF.md`：V8 现场 Agent 执行手册（红线、预检命令、故障速查、汇报格式）。
+- `V7_GUARD.md`：速度源看门狗（250 ms 断联清零、中性重捕获）、暂停/恢复语义、原版 5 秒黑匣子、实验开关与离线验证方法（V8 沿用）。
+- `scripts/read_v7_log.py`、`tests/v7_guard_test.cpp`：黑匣子解析与看门狗离线测试。

@@ -1,0 +1,7 @@
+policies:
+- ref: rpo_amp_v8_omni.yaml
+  name: amp
+- ref: rpo_supermimic_v8_30k_menu3.yaml
+  name: supermimic
+initial: amp
+transition_duration: 0.25
